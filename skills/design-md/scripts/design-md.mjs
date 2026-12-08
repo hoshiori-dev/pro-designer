@@ -376,6 +376,157 @@ function slugifyHeading(text) {
     .replace(/\s+/g, "-");
 }
 
+const CSS_NAMED_COLORS = new Set([
+  "aliceblue",
+  "antiquewhite",
+  "aqua",
+  "aquamarine",
+  "azure",
+  "beige",
+  "bisque",
+  "black",
+  "blanchedalmond",
+  "blue",
+  "blueviolet",
+  "brown",
+  "burlywood",
+  "cadetblue",
+  "chartreuse",
+  "chocolate",
+  "coral",
+  "cornflowerblue",
+  "cornsilk",
+  "crimson",
+  "cyan",
+  "darkblue",
+  "darkcyan",
+  "darkgoldenrod",
+  "darkgray",
+  "darkgreen",
+  "darkgrey",
+  "darkkhaki",
+  "darkmagenta",
+  "darkolivegreen",
+  "darkorange",
+  "darkorchid",
+  "darkred",
+  "darksalmon",
+  "darkseagreen",
+  "darkslateblue",
+  "darkslategray",
+  "darkslategrey",
+  "darkturquoise",
+  "darkviolet",
+  "deeppink",
+  "deepskyblue",
+  "dimgray",
+  "dimgrey",
+  "dodgerblue",
+  "firebrick",
+  "floralwhite",
+  "forestgreen",
+  "fuchsia",
+  "gainsboro",
+  "ghostwhite",
+  "gold",
+  "goldenrod",
+  "gray",
+  "green",
+  "greenyellow",
+  "grey",
+  "honeydew",
+  "hotpink",
+  "indianred",
+  "indigo",
+  "ivory",
+  "khaki",
+  "lavender",
+  "lavenderblush",
+  "lawngreen",
+  "lemonchiffon",
+  "lightblue",
+  "lightcoral",
+  "lightcyan",
+  "lightgoldenrodyellow",
+  "lightgray",
+  "lightgreen",
+  "lightgrey",
+  "lightpink",
+  "lightsalmon",
+  "lightseagreen",
+  "lightskyblue",
+  "lightslategray",
+  "lightslategrey",
+  "lightsteelblue",
+  "lightyellow",
+  "lime",
+  "limegreen",
+  "linen",
+  "magenta",
+  "maroon",
+  "mediumaquamarine",
+  "mediumblue",
+  "mediumorchid",
+  "mediumpurple",
+  "mediumseagreen",
+  "mediumslateblue",
+  "mediumspringgreen",
+  "mediumturquoise",
+  "mediumvioletred",
+  "midnightblue",
+  "mintcream",
+  "mistyrose",
+  "moccasin",
+  "navajowhite",
+  "navy",
+  "oldlace",
+  "olive",
+  "olivedrab",
+  "orange",
+  "orangered",
+  "orchid",
+  "palegoldenrod",
+  "palegreen",
+  "paleturquoise",
+  "palevioletred",
+  "papayawhip",
+  "peachpuff",
+  "peru",
+  "pink",
+  "plum",
+  "powderblue",
+  "purple",
+  "rebeccapurple",
+  "red",
+  "rosybrown",
+  "royalblue",
+  "saddlebrown",
+  "salmon",
+  "sandybrown",
+  "seagreen",
+  "seashell",
+  "sienna",
+  "silver",
+  "skyblue",
+  "slateblue",
+  "slategray",
+  "slategrey",
+  "snow",
+  "springgreen",
+  "steelblue",
+  "tan",
+  "teal",
+  "thistle",
+  "tomato",
+  "turquoise",
+  "violet",
+  "wheat",
+  "white",
+  "whitesmoke",
+  "yellow",
+  "yellowgreen",
+]);
+
 function parseColorToLinear(value) {
   if (typeof value !== "string") return null;
   const s = value.trim().toLowerCase();
@@ -385,6 +536,7 @@ function parseColorToLinear(value) {
     red: "#ff0000",
     blue: "#0000ff",
     green: "#008000",
+    orange: "#ffa500",
   };
   const hexVal = named[s] ?? s;
 
@@ -399,7 +551,10 @@ function parseColorToLinear(value) {
     const b = Number.parseInt(full.slice(5, 7), 16) / 255;
     return [srgbToLin(r), srgbToLin(g), srgbToLin(b)];
   }
-  const rgbMatch = /^rgba?\(\s*([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)/.exec(s);
+  const rgbMatch =
+    /^rgba?\(\s*([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)(?:\s*[,/]\s*(?:0?\.\d+|\d+%?))?\s*\)$/.exec(
+      s,
+    );
   if (rgbMatch) {
     return [
       srgbToLin(Number(rgbMatch[1]) / 255),
@@ -407,7 +562,10 @@ function parseColorToLinear(value) {
       srgbToLin(Number(rgbMatch[3]) / 255),
     ];
   }
-  const oklchMatch = /^oklch\(\s*([0-9.]+)(%?)\s+([0-9.]+)\s+([-+]?[0-9.]+)/.exec(s);
+  const oklchMatch =
+    /^oklch\(\s*([0-9.]+)(%?)\s+([0-9.]+)\s+([-+]?[0-9.]+)(?:deg)?(?:\s*\/\s*(?:[0-9.]+%?))?\s*\)$/.exec(
+      s,
+    );
   if (oklchMatch) {
     const L = oklchMatch[2] === "%" ? Number(oklchMatch[1]) / 100 : Number(oklchMatch[1]);
     const C = Number(oklchMatch[3]);
@@ -649,23 +807,36 @@ function lintDesignDocument(filePath, markdown) {
     return target;
   };
 
-  const DIMENSION_VAL_RE =
-    /^(?:0|[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vh|vw|svh|dvh|lvh|ch|ex|vmin|vmax|pt|mm|cm|in)|full|none|auto|(?:calc|clamp|min|max)\(.+\))$/i;
+  const NON_NEGATIVE_DIM_RE =
+    /^(?:0|(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vh|vw|svh|dvh|lvh|ch|ex|vmin|vmax|pt|mm|cm|in)|full|none|auto|(?:calc|clamp|min|max)\([^;{}\r\n]+\))$/i;
+  const SIGNED_DIM_RE =
+    /^(?:0|[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vh|vw|svh|dvh|lvh|ch|ex|vmin|vmax|pt|mm|cm|in)|full|none|auto|(?:calc|clamp|min|max)\([^;{}\r\n]+\))$/i;
   const COLOR_KEYWORDS = new Set(["transparent", "currentcolor", "inherit"]);
   const HSL_RE =
     /^hsla?\(\s*[-+]?[0-9.]+(?:deg|rad|grad|turn)?[\s,]+[0-9.]+%[\s,]+[0-9.]+%(?:\s*[,/]\s*[0-9.]+%?)?\s*\)$/i;
+  const OKLAB_OR_LAB_RE =
+    /^(?:ok)?lab\(\s*[-+]?(?:\d+\.?\d*|\.\d+)%?(?:\s+[-+]?(?:\d+\.?\d*|\.\d+)%?){2}(?:\s*\/\s*(?:\d+\.?\d*|\.\d+)%?)?\s*\)$/i;
+  const LCH_RE =
+    /^lch\(\s*[-+]?(?:\d+\.?\d*|\.\d+)%?\s+(?:\d+\.?\d*|\.\d+)%?\s+[-+]?(?:\d+\.?\d*|\.\d+)(?:deg|rad|grad|turn)?(?:\s*\/\s*(?:\d+\.?\d*|\.\d+)%?)?\s*\)$/i;
+  const COLOR_FN_RE =
+    /^color\(\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)(?:\s+[-+]?(?:\d+\.?\d*|\.\d+)%?){3}(?:\s*\/\s*(?:\d+\.?\d*|\.\d+)%?)?\s*\)$/i;
 
   const validateLeafValue = (tokPath, resolvedVal) => {
     if (resolvedVal === null || resolvedVal === undefined) return;
     if (tokPath.startsWith("colors.")) {
       const s = typeof resolvedVal === "string" ? resolvedVal.trim() : "";
+      const lower = s.toLowerCase();
       const isHex8Or4 = /^#[0-9a-f]{4}$|^#[0-9a-f]{8}$/i.test(s);
       if (
         !s ||
-        (!COLOR_KEYWORDS.has(s.toLowerCase()) &&
+        (!COLOR_KEYWORDS.has(lower) &&
+          !CSS_NAMED_COLORS.has(lower) &&
           !parseColorToLinear(s) &&
           !isHex8Or4 &&
-          !HSL_RE.test(s))
+          !HSL_RE.test(s) &&
+          !OKLAB_OR_LAB_RE.test(s) &&
+          !LCH_RE.test(s) &&
+          !COLOR_FN_RE.test(s))
       ) {
         add(
           "error",
@@ -676,7 +847,8 @@ function lintDesignDocument(filePath, markdown) {
       }
     } else if (tokPath.startsWith("spacing.") || tokPath.startsWith("rounded.")) {
       const s = String(resolvedVal).trim();
-      if (!DIMENSION_VAL_RE.test(s)) {
+      const dimRe = tokPath.startsWith("rounded.") ? NON_NEGATIVE_DIM_RE : SIGNED_DIM_RE;
+      if (!dimRe.test(s)) {
         add(
           "error",
           "invalid-dimension-value",
@@ -687,13 +859,22 @@ function lintDesignDocument(filePath, markdown) {
     } else if (tokPath.startsWith("typography.")) {
       const leafProp = tokPath.split(".").pop();
       const s = String(resolvedVal).trim();
-      if (leafProp === "fontSize" || leafProp === "letterSpacing") {
-        if (!DIMENSION_VAL_RE.test(s)) {
+      if (leafProp === "fontSize") {
+        if (!NON_NEGATIVE_DIM_RE.test(s)) {
           add(
             "error",
             "invalid-typography-value",
             tokPath,
-            `Invalid ${leafProp} value '${s}' at '${tokPath}'.`,
+            `Invalid fontSize value '${s}' at '${tokPath}'.`,
+          );
+        }
+      } else if (leafProp === "letterSpacing") {
+        if (s.toLowerCase() !== "normal" && !SIGNED_DIM_RE.test(s)) {
+          add(
+            "error",
+            "invalid-typography-value",
+            tokPath,
+            `Invalid letterSpacing value '${s}' at '${tokPath}'.`,
           );
         }
       } else if (leafProp === "fontWeight") {
@@ -711,7 +892,7 @@ function lintDesignDocument(filePath, markdown) {
         }
       } else if (leafProp === "lineHeight") {
         const isUnitless = /^\d+(?:\.\d+)?$/.test(s) && Number(s) > 0;
-        const isUnitOrKeyword = s.toLowerCase() === "normal" || DIMENSION_VAL_RE.test(s);
+        const isUnitOrKeyword = s.toLowerCase() === "normal" || NON_NEGATIVE_DIM_RE.test(s);
         if (!isUnitless && !isUnitOrKeyword) {
           add(
             "error",
@@ -1122,12 +1303,20 @@ function exportTokens(tree, format) {
 
 function buildScaffold(name, palette) {
   const p = palette?.roles;
-  const oklchStr = (r) => (r?.oklch ? `oklch(${r.oklch.l} ${r.oklch.c} ${r.oklch.h})` : null);
-  const primary = oklchStr(p?.primaryAccent) ?? "#1A1C1E";
-  const secondary = oklchStr(p?.secondaryHighlight) ?? "#6C7278";
-  const neutral = oklchStr(p?.canvas) ?? "#F7F5F2";
-  const surface = oklchStr(p?.surface) ?? "#FFFFFF";
-  const ink = oklchStr(p?.ink) ?? "#14161D";
+  const oklchStr = (r, roleKey) => {
+    if (!r) return null;
+    if (!r.oklch) return null;
+    const { l, c, h } = r.oklch;
+    if (!Number.isFinite(Number(l)) || !Number.isFinite(Number(c)) || !Number.isFinite(Number(h))) {
+      throw new Error(`Invalid numeric oklch values for role '${roleKey}' in --palette.`);
+    }
+    return `oklch(${Number(l)} ${Number(c)} ${Number(h)})`;
+  };
+  const primary = oklchStr(p?.primaryAccent, "primaryAccent") ?? "#1A1C1E";
+  const secondary = oklchStr(p?.secondaryHighlight, "secondaryHighlight") ?? "#6C7278";
+  const neutral = oklchStr(p?.canvas, "canvas") ?? "#F7F5F2";
+  const surface = oklchStr(p?.surface, "surface") ?? "#FFFFFF";
+  const ink = oklchStr(p?.ink, "ink") ?? "#14161D";
 
   return `---
 version: alpha
@@ -1332,16 +1521,23 @@ function main() {
       readFileSync(aPath, "utf8"),
     );
     let diffOut = JSON.stringify(res);
-    if (diffOut.length > 9800) {
+    let limit = 40;
+    while (diffOut.length > 9800) {
       const cappedTokens = {};
       for (const [cat, bucket] of Object.entries(res.tokens)) {
         cappedTokens[cat] = {
-          added: bucket.added.slice(0, 40),
-          removed: bucket.removed.slice(0, 40),
-          modified: bucket.modified.slice(0, 40),
+          added: bucket.added.slice(0, limit),
+          removed: bucket.removed.slice(0, limit),
+          modified: bucket.modified.slice(0, limit),
         };
       }
-      diffOut = JSON.stringify({ ...res, truncated: true, tokens: cappedTokens });
+      diffOut = JSON.stringify({
+        ...res,
+        truncated: true,
+        tokens: cappedTokens,
+      });
+      if (limit === 0) break;
+      limit = limit <= 1 ? 0 : Math.floor(limit / 2);
     }
     process.stdout.write(`${diffOut}\n`);
     if (!res.ok) process.exit(1);
