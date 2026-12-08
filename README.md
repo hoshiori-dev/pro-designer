@@ -11,7 +11,7 @@
 
 <p>
   <a href="https://agent-plugins.org"><img src="https://img.shields.io/badge/Agent_Plugins-v1.0.0-162133?style=flat-square" alt="Agent Plugins v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-4A5568?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/version-0.2.0-4A5568?style=flat-square" alt="Version 0.2.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2B6CB0?style=flat-square" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/priority_hosts-Antigravity%20%C2%B7%20ChatGPT%20%C2%B7%20Codex-1E293B?style=flat-square" alt="Recommended Hosts: Antigravity, ChatGPT, Codex" />
 </p>
@@ -104,7 +104,7 @@ flowchart LR
 | **4. Handoff** | Deliver clear specs without code bloat | Captures desktop/mobile screenshots and produces a structured handoff document mapping layout, tokens, motion, and edge cases. | Verified visual snapshots and concise `HANDOFF.md` specification |
 
 > [!TIP]
-> You do not have to run every stage from start to finish. Jump directly to `pds-visual-prototyper` if you already have a Theme Skill, or invoke the three Craft Skills independently on an existing codebase.
+> You do not have to run every stage from start to finish. Jump directly to `pds-visual-prototyper` if you already have a Theme Skill, or invoke the four Craft Skills independently on an existing codebase.
 
 ## What's Included
 
@@ -132,12 +132,6 @@ Functional craft skills execute **objective design-engineering calculations and 
 | **`accessibility-audit`** | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, color-blindness confusion checks, photosensitive flash checks, and live DOM inspection for targets, focus visibility, and text sizing |
 | **`design-md`** | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` documents, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
 
-### Bundled MCP Server
-
-| Server | Purpose | When Needed |
-| :--- | :--- | :--- |
-| **`openrouter-image`** | Exposes `generate_image` via OpenRouter | Fallback image generation for moodboards on hosts without built-in image creation (requires `OPENROUTER_API_KEY`) |
-
 ## Supported Clients & Installation
 
 ### Recommended Clients (Priority Support)
@@ -146,15 +140,15 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 
 | Client | Support Status | Notes |
 | :--- | :--- | :--- |
-| **Antigravity** | **Recommended** | Native plugin manifest, skills, stdio MCP, and visual browser workflows |
+| **Antigravity** | **Recommended** | Native plugin manifest, skills, native image generation, and visual browser workflows |
 | **ChatGPT** | **Recommended** | Full support for portable workflow/craft skills and visual feedback loops |
 | **Codex** | **Recommended** | Native skill execution and cross-framework design-engineering workflows |
 | **Claude Code** | **Not Recommended** | Lacks native Agent Plugins v1.0.0 parity; manual setup required (see below) |
 
 **Installing on Recommended Clients:**
 
-1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.1.0.zip`) using your host's plugin manager.
-2. Once installed, all 6 `pds-*` workflow skills, 4 craft skills, and the optional `openrouter-image` MCP server are discovered automatically.
+1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.2.0.zip`) using your host's plugin manager.
+2. Once installed, all 6 `pds-*` workflow skills and 4 craft skills are discovered automatically.
 3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
 
 ### Claude Code (Not Currently Recommended)
@@ -166,7 +160,7 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 <details>
 <summary>Manual Installation for Claude Code (Advanced / Unofficial)</summary>
 
-If you still want to try Pro Designer in Claude Code before native Agent Plugins v1.0.0 support arrives, you can install the skills and optional MCP server manually:
+If you still want to try Pro Designer in Claude Code before native Agent Plugins v1.0.0 support arrives, you can install the skills manually:
 
 1. **Clone the repository locally:**
    ```bash
@@ -178,14 +172,7 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
    mkdir -p ~/.claude/skills
    cp -R pro-designer/skills/* ~/.claude/skills/
    ```
-   > **Note:** Check skill paths if your setup relies on `${PLUGIN_ROOT}` expansion; copy each skill directory cleanly so bundled helpers stay adjacent to their `SKILL.md`.
-
-3. **Register the optional `openrouter-image` MCP server (only if you need image generation without a native image tool):**
-   ```bash
-   claude mcp add openrouter-image \
-     -e OPENROUTER_API_KEY=your_api_key_here \
-     -- node /absolute/path/to/pro-designer/mcp/openrouter-image/server.mjs
-   ```
+   > **Note:** Check skill paths if your setup relies on `${PLUGIN_ROOT}` expansion; copy each skill directory cleanly so bundled helpers stay adjacent to their `SKILL.md`. If you want AI image generation inside Claude Code, mount any image generation MCP server of your choice or supply `.pro-designer/workspace/moodboard.png` directly.
 
 </details>
 
@@ -207,9 +194,8 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
 
 | Dependency | Requirement | Used For |
 | :--- | :--- | :--- |
-| **Node.js `>= 20`** *(or Bun `>= 1.1`)* | Required | Running bundled design-engineering tools and the optional MCP server |
-| **Playwright + Chromium** | Optional | Exporting 16:9 `palette-spec.png` cards, multi-viewport screenshots, and live DOM accessibility audits |
-| **`OPENROUTER_API_KEY`** | Optional | Generating moodboards via `openrouter-image` on hosts that do not provide native image generation |
+| **Node.js `>= 20`** *(or Bun `>= 1.1`)* | Required | Running bundled design-engineering tools |
+| **Playwright + Chromium** | Optional | Sampling live websites and decoding non-PNG images in `pds-design-distiller`, exporting 16:9 `palette-spec.png` cards, multi-viewport screenshots, and live DOM accessibility audits |
 
 ## License
 

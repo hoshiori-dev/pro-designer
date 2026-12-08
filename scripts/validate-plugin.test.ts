@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { buildDistArchive } from "./build-dist.ts";
-import { createZip } from "./lib/zip.ts";
+import { parseSkillFrontmatter } from "./lib/frontmatter.ts";
+import { createZip, parseZip } from "./lib/zip.ts";
 import { markInternalSkills } from "./mark-internal-skills.ts";
 import { validateDistArchive, validatePlugin } from "./validate-plugin.ts";
 
@@ -100,7 +101,7 @@ describe("validate-plugin and build-dist", () => {
     mkdirSync(path.join(tmp, "skills", "alpha"), { recursive: true });
     writeFileSync(
       path.join(tmp, "skills", "alpha", "SKILL.md"),
-      "---\nname: alpha\ndescription: Shipped skill alpha.\n---\n# Alpha\n",
+      "---\nname: alpha\ndescription: Shipped skill alpha. Not for other tasks.\n---\n# Alpha\n",
     );
     mkdirSync(path.join(tmp, ".agents", "skills", "alpha"), { recursive: true });
     writeFileSync(
@@ -191,5 +192,111 @@ describe("validate-plugin and build-dist", () => {
     const passCheck = markInternalSkills(tmp, { checkOnly: true });
     assert.equal(passCheck.ok, true);
     assert.equal(passCheck.missing.length, 0);
+  });
+
+  it("rejects malicious ZIP headers in parseZip and prototype keys in frontmatter", () => {
+    const valid = createZip([{ name: "plugin.json", data: Buffer.from("{}") }]);
+    assert.equal(parseZip(valid).length, 1);
+
+    // 1. Corrupt local header filename -> central/local mismatch
+    const mismatchBuf = Buffer.from(valid);
+    const localIdx = mismatchBuf.indexOf(Buffer.from("plugin.json"));
+    assert.ok(localIdx >= 0);
+    mismatchBuf.write("evilyn.json", localIdx, "utf8");
+    assert.throws(() => parseZip(mismatchBuf), /central\/local filename mismatch/);
+
+    // 2. Inject NUL byte in both local & central filenames
+    const nulBuf = Buffer.from(valid);
+    nulBuf[localIdx] = 0;
+    const centralIdx = nulBuf.lastIndexOf(Buffer.from("plugin.json"));
+    assert.ok(centralIdx > localIdx);
+    nulBuf[centralIdx] = 0;
+    assert.throws(() => parseZip(nulBuf), /Invalid NUL byte/);
+
+    // 3. Corrupt uncompressed size in central header > 32MB
+    const eocdOff = valid.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const centralOff = valid.readUInt32LE(eocdOff + 16);
+    const bombBuf = Buffer.from(valid);
+    bombBuf.writeUInt32LE(33 * 1024 * 1024, centralOff + 24);
+    assert.throws(() => parseZip(bombBuf), /exceeds 33554432 bytes/);
+
+    // 4. createZip rejects path traversal and duplicate names
+    assert.throws(() => createZip([{ name: "../escape", data: Buffer.from("x") }]), /Invalid ZIP/);
+    assert.throws(
+      () =>
+        createZip([
+          { name: "a.txt", data: Buffer.from("1") },
+          { name: "a.txt", data: Buffer.from("2") },
+        ]),
+      /Duplicate ZIP/,
+    );
+
+    // 5. parseSkillFrontmatter rejects __proto__ and constructor keys
+    assert.throws(
+      () => parseSkillFrontmatter("---\n__proto__: polluted\n---\n# Hi\n"),
+      /Forbidden frontmatter key/,
+    );
+    assert.throws(
+      () => parseSkillFrontmatter("---\nname: ok\nmetadata:\n  constructor: bad\n---\n# Hi\n"),
+      /Forbidden metadata key/,
+    );
+  });
+
+  it("enforces negative triggers, recursive isolation, MCP args target existence, and README archive links", () => {
+    const tmp = makeTempDir("pds-sec-val-");
+    const pluginRootVar = ["$", "{PLUGIN_ROOT}"].join("");
+    writeFileSync(
+      path.join(tmp, "plugin.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        name: "demo",
+        version: "0.1.0",
+        description: "Demo plugin",
+      }),
+    );
+    writeFileSync(
+      path.join(tmp, "mcp.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+        mcpServers: {
+          img: { type: "stdio", command: "node", args: [`${pluginRootVar}/mcp/img/missing.mjs`] },
+        },
+      }),
+    );
+    mkdirSync(path.join(tmp, "skills", "beta"), { recursive: true });
+    writeFileSync(
+      path.join(tmp, "skills", "beta", "SKILL.md"),
+      "---\nname: beta\ndescription: Shipped skill without negative boundary.\n---\nSee AGENTS.md for details.\n",
+    );
+    writeFileSync(path.join(tmp, "skills", "beta", "README.md"), "# Nested README\n");
+
+    const report = validatePlugin(tmp);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.includes("Not for ...")));
+    assert.ok(report.errors.some((e) => e.includes("remove nested README.md")));
+    assert.ok(report.errors.some((e) => e.includes("internal harness path 'AGENTS.md'")));
+    assert.ok(report.errors.some((e) => e.includes("does not exist")));
+
+    // README.zh-CN.md is packaged into dist archive, and broken README links inside dist are rejected
+    const distOk = buildDistArchive(".", path.join(tmp, "ok.zip"));
+    assert.ok(distOk.files.includes("README.zh-CN.md"));
+
+    const brokenReadmeZip = path.join(tmp, "broken-readme.zip");
+    writeFileSync(
+      brokenReadmeZip,
+      createZip([
+        { name: "plugin.json", data: Buffer.from("{}") },
+        {
+          name: "README.md",
+          data: Buffer.from("See [missing](docs/MISSING.md) and [ok](LICENSE).\n"),
+        },
+        { name: "LICENSE", data: Buffer.from("Apache-2.0") },
+      ]),
+    );
+    const arcErrors: string[] = [];
+    validateDistArchive(brokenReadmeZip, arcErrors);
+    assert.ok(
+      arcErrors.some((e) => e.includes("links missing/excluded target: 'docs/MISSING.md'")),
+    );
   });
 });

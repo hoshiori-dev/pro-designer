@@ -7,11 +7,14 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { deflateSync } from "node:zlib";
+import { crc32 } from "./lib/zip.ts";
 
 const SHIPPED_SCRIPTS = [
   "skills/pds-theme-explorer/scripts/palette-engine.mjs",
@@ -42,7 +45,86 @@ afterEach(() => {
   }
 });
 
-describe("shipped runtime scripts and openrouter-image MCP", () => {
+function makeRgbaPng(
+  width: number,
+  height: number,
+  pixelFn: (x: number, y: number) => [number, number, number, number],
+): Buffer {
+  const rows: Buffer[] = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 4);
+    row[0] = 0; // filter None
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a] = pixelFn(x, y);
+      const off = 1 + x * 4;
+      row[off] = r;
+      row[off + 1] = g;
+      row[off + 2] = b;
+      row[off + 3] = a;
+    }
+    rows.push(row);
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type, "ascii");
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([len, typeBuf, data, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const idat = deflateSync(Buffer.concat(rows));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function makeIndexedTrnsPng(
+  width: number,
+  height: number,
+  indexFn: (x: number, y: number) => number,
+): Buffer {
+  const rows: Buffer[] = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width);
+    row[0] = 0;
+    for (let x = 0; x < width; x++) row[1 + x] = indexFn(x, y) & 0xff;
+    rows.push(row);
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type, "ascii");
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([len, typeBuf, data, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 3; // indexed
+  const plte = Buffer.from([255, 0, 0, 0, 80, 220]); // 0: red, 1: blue
+  const trns = Buffer.from([0, 255]); // 0: alpha 0, 1: alpha 255
+  const idat = deflateSync(Buffer.concat(rows));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("PLTE", plte),
+    chunk("tRNS", trns),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+describe("shipped runtime scripts", () => {
   it("enforces --help and exit code 2 on invalid arguments for every shipped script", () => {
     for (const script of SHIPPED_SCRIPTS) {
       const helpOut = execFileSync("node", [script, "--help"], { encoding: "utf8" });
@@ -317,15 +399,6 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
-  });
-
-  it("passes openrouter-image MCP stdio tools/list smoke test without API key", () => {
-    const out = execFileSync("node", ["mcp/openrouter-image/smoke.test.mjs"], {
-      encoding: "utf8",
-    });
-    const parsed = JSON.parse(out) as { ok: boolean; server: string };
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.server, "openrouter-image");
   });
 
   it("runs typography-mechanics type-engine filter, scale, metrics, and specimen", () => {
@@ -658,5 +731,994 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
       contrastAudit: { inkOnSurface: { apcaLc: number } };
     };
     assert.ok(seededPal.contrastAudit.inkOnSurface.apcaLc >= 60);
+  });
+
+  it("hardens design-md against unquoted hex, empty groups, cycles, @google exemption, and >10k stdout", () => {
+    const tmp = makeTempDir("pds-designmd-sec-");
+
+    // 1. Unquoted hex color, empty group, and circular token reference
+    const badYaml = path.join(tmp, "BAD-TOKENS.md");
+    writeFileSync(
+      badYaml,
+      [
+        "---",
+        "name: Bad Tokens",
+        "colors:",
+        "  raw: #ff00aa",
+        "  empty:",
+        '  a: "{colors.b}"',
+        '  b: "{colors.a}"',
+        "---",
+        "",
+        "## Overview",
+        "## Colors",
+        "## Typography",
+        "## Layout",
+        "## Elevation & Depth",
+        "## Shapes",
+        "## Motion & Micro-interaction",
+        "## Voice & Content Strategy",
+        "## Components",
+        "## Do's and Don'ts",
+      ].join("\n"),
+    );
+    let stderrOrStdout = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "lint", "--file", badYaml],
+          {
+            encoding: "utf8",
+            stdio: "pipe",
+          },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          stderrOrStdout = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    assert.match(stderrOrStdout, /unquoted-hex-color/);
+    assert.match(stderrOrStdout, /empty-token-group/);
+    assert.match(stderrOrStdout, /circular-token-ref/);
+
+    // 2. Indentless list item + @google/design.md exemption + typography/motion export + bounded stdout
+    const okDoc = path.join(tmp, "OK.md");
+    const extraColors = Array.from({ length: 160 }, (_, i) => `  swatch-${i}: "#112233"`).join(
+      "\n",
+    );
+    writeFileSync(
+      okDoc,
+      [
+        "---",
+        "name: Google Spec Test",
+        "omitted:",
+        "- components",
+        "colors:",
+        '  primary: "#0F172A"',
+        extraColors,
+        "typography:",
+        "  display:",
+        '    fontFamily: "Inter"',
+        '    fontSize: "2rem"',
+        '    lineHeight: "1.1"',
+        "motion:",
+        "  easeStandard:",
+        '    duration: "200ms"',
+        '    easing: "cubic-bezier(0.2, 0, 0, 1)"',
+        "---",
+        "",
+        "Inherits base primitives from @google/design.md.",
+        "",
+        "## Overview",
+        "## Colors",
+        "## Typography",
+        "## Layout",
+        "## Elevation & Depth",
+        "## Shapes",
+        "## Motion & Micro-interaction",
+        "## Voice & Content Strategy",
+        "## Do's and Don'ts",
+      ].join("\n"),
+    );
+    const lintRes = JSON.parse(
+      execFileSync("node", ["skills/design-md/scripts/design-md.mjs", "lint", "--file", okDoc], {
+        encoding: "utf8",
+      }),
+    ) as { ok: boolean; summary: { errors: number } };
+    assert.equal(lintRes.ok, true);
+    assert.equal(lintRes.summary.errors, 0);
+
+    for (const fmt of ["dtcg", "css-vars", "css-tailwind"]) {
+      const expRaw = execFileSync(
+        "node",
+        ["skills/design-md/scripts/design-md.mjs", "export", "--file", okDoc, "--format", fmt],
+        { encoding: "utf8" },
+      );
+      assert.ok(expRaw.length <= 10_000, `${fmt} stdout exceeded 10k chars (${expRaw.length})`);
+      const expJson = JSON.parse(expRaw) as { ok: boolean; content: string };
+      assert.equal(expJson.ok, true);
+    }
+
+    const outCss = path.join(tmp, "out.css");
+    execFileSync("node", [
+      "skills/design-md/scripts/design-md.mjs",
+      "export",
+      "--file",
+      okDoc,
+      "--format",
+      "css-vars",
+      "--out",
+      outCss,
+    ]);
+    const cssText = readFileSync(outCss, "utf8");
+    assert.match(cssText, /--typography-display-font-family|--typo-display|Inter/);
+    assert.match(cssText, /ease-standard|200ms/);
+  });
+
+  it("hardens explorer, compiler, card renderer, and distiller against XSS, leakage, transparency, and polarity bugs", () => {
+    const tmp = makeTempDir("pds-core-sec-");
+    const ws = path.join(tmp, ".pro-designer", "workspace");
+    mkdirSync(path.join(ws, "_cases_sandbox", "motion-vid"), { recursive: true });
+    mkdirSync(path.join(ws, "_cases_sandbox", "web-preview"), { recursive: true });
+    writeFileSync(
+      path.join(ws, "_cases_sandbox", "motion-vid", "loop.mp4"),
+      Buffer.from("fake-mp4"),
+    );
+    writeFileSync(path.join(ws, "_cases_sandbox", "web-preview", "index.html"), "<h1>Web</h1>\n");
+    copyFileSync("assets/icon.png", path.join(ws, "moodboard.png"));
+
+    // 1. palette-engine extract + dual polarity validate
+    const palPath = path.join(ws, "palette.json");
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(ws, "moodboard.png"),
+      "--out",
+      palPath,
+      "--polarity",
+      "dual",
+    ]);
+    const pal = JSON.parse(readFileSync(palPath, "utf8")) as {
+      polarity: string;
+      roles: Record<string, unknown>;
+      alternateRoles: Record<string, { oklch: { l: number; c: number; h: number } }>;
+      themeName?: string;
+    };
+    assert.equal(pal.polarity, "dual");
+    assert.ok(pal.alternateRoles?.ink);
+    pal.themeName = '</script><img src=x onerror="alert(1)">';
+    writeFileSync(palPath, JSON.stringify(pal, null, 2));
+
+    // 2. build-studio & build-workbench XSS + video handling
+    const studioPath = path.join(ws, "studio.html");
+    const wbPath = path.join(ws, "workbench.html");
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/build-studio.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      studioPath,
+    ]);
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/build-workbench.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      wbPath,
+    ]);
+    const studioHtml = readFileSync(studioPath, "utf8");
+    const wbHtml = readFileSync(wbPath, "utf8");
+    assert.equal(studioHtml.includes('<img src=x onerror="alert(1)">'), false);
+    assert.equal(studioHtml.includes("</script><img"), false);
+    assert.match(wbHtml, /<video[^>]+loop\.mp4/);
+    assert.match(wbHtml, /sandbox="allow-scripts"/);
+
+    // 3. compile-theme: dark-first dual polarity + quoted YAML name + .cjs leakage detection
+    const darkFirstPal = JSON.parse(readFileSync(palPath, "utf8")) as {
+      polarity: string;
+      roles: Record<string, { oklch: { l: number; c: number; h: number } }>;
+      alternateRoles: Record<string, { oklch: { l: number; c: number; h: number } }>;
+    };
+    const origRoles = darkFirstPal.roles;
+    darkFirstPal.roles = darkFirstPal.alternateRoles;
+    darkFirstPal.alternateRoles = origRoles;
+    if ((darkFirstPal.roles.canvas?.oklch.l ?? 0.2) >= 0.55) {
+      darkFirstPal.roles.canvas = {
+        ...(darkFirstPal.roles.canvas as object),
+        oklch: { l: 0.14, c: 0.01, h: 240 },
+      } as {
+        oklch: { l: number; c: number; h: number };
+      };
+    }
+    writeFileSync(palPath, JSON.stringify(darkFirstPal, null, 2));
+    writeFileSync(
+      path.join(ws, "aesthetic-decisions.md"),
+      "Notes from _cases_sandbox.\n```yaml\nkey: value\n```\n",
+    );
+    const themeDir = path.join(tmp, "compiled-theme");
+    execFileSync("node", [
+      "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      themeDir,
+      "--name",
+      "Obsidian: #01 Edition",
+    ]);
+    const themeCss = readFileSync(path.join(themeDir, "tokens", "theme.css"), "utf8");
+    assert.match(themeCss, /\[data-theme="light"\]/);
+    const compiledDesignMd = readFileSync(path.join(themeDir, "DESIGN.md"), "utf8");
+    assert.match(compiledDesignMd, /name:\s*"Obsidian: #01 Edition"/);
+    assert.equal(compiledDesignMd.includes("_cases_sandbox"), false);
+    assert.equal(compiledDesignMd.includes("```yaml\nkey: value"), false);
+
+    // .cjs leakage fails --verify-only
+    writeFileSync(
+      path.join(themeDir, "SKILL.md"),
+      "---\nname: obsidian-01-edition\ndescription: Obsidian theme. Not for unrelated apps.\n---\n# Obsidian\n",
+    );
+    writeFileSync(path.join(themeDir, "bad-helper.cjs"), "module.exports = {};\n");
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--verify-only",
+            "--dir",
+            themeDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    // 4. render-palette-card rejects out-of-workspace moodboardRef
+    const outsidePng = path.join(tmp, "outside.png");
+    copyFileSync("assets/icon.png", outsidePng);
+    const cardPal = JSON.parse(readFileSync(palPath, "utf8")) as { moodboardRef?: string };
+    cardPal.moodboardRef = "../../outside.png";
+    writeFileSync(palPath, JSON.stringify(cardPal, null, 2));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/render-palette-card.mjs",
+            "--palette",
+            palPath,
+            "--emit-html",
+            path.join(ws, "card.html"),
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    // 5. distill-reference skips alpha === 0 pixels in RGBA PNGs
+    const rgbaPngPath = path.join(tmp, "transparent-red-opaque-blue.png");
+    const pngBuf = makeRgbaPng(16, 16, (x) => (x < 12 ? [255, 0, 0, 0] : [0, 80, 220, 255]));
+    writeFileSync(rgbaPngPath, pngBuf);
+    const telPath = path.join(tmp, "rgba-tel.json");
+    execFileSync("node", [
+      "skills/pds-design-distiller/scripts/distill-reference.mjs",
+      "image",
+      "--input",
+      rgbaPngPath,
+      "--out",
+      telPath,
+    ]);
+    const tel = JSON.parse(readFileSync(telPath, "utf8")) as {
+      references: Array<{ roles: Record<string, { srgbHex: string; oklch: { h: number } }> }>;
+    };
+    const hexes = Object.values(tel.references[0]?.roles ?? {}).map((r) => r.srgbHex.toUpperCase());
+    assert.ok(hexes.includes("#0050DC"));
+    assert.equal(
+      hexes.some((h) => h === "#FF0000"),
+      false,
+    );
+  });
+
+  it("hardens craft scripts and handoff verifier against injection, math edge cases, and bypasses", () => {
+    const tmp = makeTempDir("pds-craft-sec-");
+
+    // 1. type-engine: CSS injection rejection, non-inverting negative steps, static vs variable <head> links
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/typography-mechanics/scripts/type-engine.mjs",
+            "metrics",
+            "--primary-x-height",
+            "0.5",
+            "--fallback-x-height",
+            "0.5",
+            "--family",
+            'Bad";*{}/*',
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 2,
+    );
+
+    const negScale = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/typography-mechanics/scripts/type-engine.mjs",
+          "scale",
+          "--base-px",
+          "16",
+          "--max-px",
+          "16",
+          "--ratio",
+          "1.25",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { tokens: Record<string, { minPx: number; maxPx: number; clamp: string }> };
+    const neg2 = negScale.tokens["--pds-type-step--2"];
+    assert.ok(neg2);
+    assert.ok(neg2.minPx <= neg2.maxPx);
+    assert.equal(neg2.clamp.includes("+ -"), false);
+
+    const specHtmlPath = path.join(tmp, "spec.html");
+    execFileSync("node", [
+      "skills/typography-mechanics/scripts/type-engine.mjs",
+      "specimen",
+      "--fonts",
+      "Inter,Instrument Serif",
+      "--out",
+      specHtmlPath,
+    ]);
+    const specHtml = readFileSync(specHtmlPath, "utf8");
+    const headEnd = specHtml.indexOf("</head>");
+    assert.ok(specHtml.slice(0, headEnd).includes("family=Inter:wght@300..800"));
+    assert.ok(specHtml.slice(0, headEnd).includes("family=Instrument+Serif&display=swap"));
+
+    // 2. color-ops: signed hue + quantized sRGB check + #RRGGBBAA matching
+    const deriv = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/oklch-color-ops/scripts/color-ops.mjs",
+          "derive",
+          "--anchor",
+          "oklch(0.6 0.14 -25)",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; chart: Array<{ oklch: string }> };
+    assert.equal(deriv.ok, true);
+    assert.match(deriv.chart[0]?.oklch ?? "", /335/);
+
+    const solve = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/oklch-color-ops/scripts/color-ops.mjs",
+          "solve-contrast",
+          "--fg",
+          "#808080",
+          "--bg",
+          "#FFFFFF",
+          "--target-apca",
+          "60",
+          "--target-wcag",
+          "4.5",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { solutions: Array<{ direction: string; apcaLc: number; wcagRatio: number }> };
+    assert.ok(solve.solutions.some((s) => s.apcaLc >= 60 && s.wcagRatio >= 4.5));
+
+    const cssAlphaDir = path.join(tmp, "css-alpha");
+    mkdirSync(cssAlphaDir, { recursive: true });
+    writeFileSync(path.join(cssAlphaDir, "a.css"), ".x{color:#11223380;} .y{color:#112233ff;}\n");
+    const alphaAudit = JSON.parse(
+      execFileSync(
+        "node",
+        ["skills/oklch-color-ops/scripts/color-ops.mjs", "audit-css", "--dir", cssAlphaDir],
+        { encoding: "utf8" },
+      ),
+    ) as { uniqueLiterals: number };
+    assert.equal(alphaAudit.uniqueLiterals, 2);
+
+    // 3. a11y-audit palette: numeric L fixOptions & alternateRoles auditing
+    const dualPalPath = path.join(tmp, "dual-pal.json");
+    writeFileSync(
+      dualPalPath,
+      JSON.stringify({
+        polarity: "dual",
+        roles: {
+          ink: { oklch: { l: 0.2, c: 0, h: 0 }, linearRgb: [0.015, 0.015, 0.015] },
+          canvas: { oklch: { l: 0.98, c: 0, h: 0 }, linearRgb: [0.95, 0.95, 0.95] },
+          surface: { oklch: { l: 0.95, c: 0, h: 0 }, linearRgb: [0.89, 0.89, 0.89] },
+        },
+        alternateRoles: {
+          ink: { oklch: { l: 0.52, c: 0.02, h: 240 }, linearRgb: [0.14, 0.14, 0.16] },
+          canvas: { oklch: { l: 0.45, c: 0.01, h: 240 }, linearRgb: [0.09, 0.09, 0.1] },
+          surface: { oklch: { l: 0.48, c: 0.01, h: 240 }, linearRgb: [0.11, 0.11, 0.12] },
+        },
+      }),
+    );
+    let a11yStdout = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/accessibility-audit/scripts/a11y-audit.mjs",
+            "palette",
+            "--palette",
+            dualPalPath,
+          ],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          a11yStdout = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    const a11yJson = JSON.parse(a11yStdout) as {
+      contrastResults: Array<{ pair: string; status: string; fixOptions: string[] }>;
+    };
+    const altFail = a11yJson.contrastResults.find(
+      (r) => r.pair === "alternate.ink on alternate.canvas",
+    );
+    assert.ok(altFail);
+    assert.equal(altFail.status, "fail_body");
+    assert.ok(altFail.fixOptions.some((o) => /L\s*[<>]=?\s*0\.\d+/.test(o)));
+
+    // 4. capture-and-verify: headings, snapshot requirement, TS generics, 1-line HTML, unclosed fence, --viewports traversal
+    const handoffDir = path.join(tmp, "handoff-sec");
+    mkdirSync(path.join(handoffDir, "snapshots", "nested"), { recursive: true });
+    copyFileSync("assets/icon.png", path.join(handoffDir, "snapshots", "nested", "mobile.png"));
+
+    const goodTsDoc = [
+      "# Handoff",
+      "",
+      "## Visual Truth Snapshots",
+      "![mobile](snapshots/nested/mobile.png)",
+      "",
+      "## Verified Stack & Base Primitives",
+      "```ts",
+      "const items: Array<string> = [];",
+      "type MapBox = Record<string, Promise<number>>;",
+      "const fn = (a: Map<string, Set<number>>) => a;",
+      "return items;",
+      "```",
+      "",
+      "## Layout & Token Mapping",
+      "- Grid specs",
+      "",
+      "## Motion & Material Parameter Dictionary",
+      "- Spring defaults",
+      "",
+      "## Unprototyped Edge-Case Fallback",
+      "- Fallback rules",
+    ].join("\n");
+    writeFileSync(path.join(handoffDir, "HANDOFF.md"), goodTsDoc);
+    const tsOk = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/pds-handoff/scripts/capture-and-verify.mjs",
+          "verify",
+          "--handoff-dir",
+          handoffDir,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean };
+    assert.equal(tsOk.ok, true);
+
+    const oneLineHtmlDoc = `${goodTsDoc}\n\n\`\`\`html\n<div><header><nav><a><b><span>x</span></b></a></nav></header></div>\n\`\`\`\n`;
+    writeFileSync(path.join(handoffDir, "HANDOFF.md"), oneLineHtmlDoc);
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-handoff/scripts/capture-and-verify.mjs",
+            "verify",
+            "--handoff-dir",
+            handoffDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    const unclosedDoc = `${goodTsDoc}\n\n\`\`\`ts\nconst x = 1;\n`;
+    writeFileSync(path.join(handoffDir, "HANDOFF.md"), unclosedDoc);
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-handoff/scripts/capture-and-verify.mjs",
+            "verify",
+            "--handoff-dir",
+            handoffDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-handoff/scripts/capture-and-verify.mjs",
+            "capture",
+            "--url",
+            "http://127.0.0.1:3000",
+            "--handoff-dir",
+            handoffDir,
+            "--viewports",
+            "../evil",
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 2,
+    );
+  });
+
+  it("enforces tRNS PNG transparency, APCA-W3 ^2.4 accuracy, fail-closed a11y, lint bounds, and atomic compiler writes", () => {
+    const tmp = makeTempDir("pds-audit-v2-");
+
+    // 1. Indexed PNG tRNS skipped in both distiller and palette-engine
+    const trnsPng = path.join(tmp, "indexed-trns.png");
+    writeFileSync(
+      trnsPng,
+      makeIndexedTrnsPng(16, 16, (x) => (x < 12 ? 0 : 1)),
+    );
+    const telOut = path.join(tmp, "trns-tel.json");
+    execFileSync("node", [
+      "skills/pds-design-distiller/scripts/distill-reference.mjs",
+      "image",
+      "--input",
+      trnsPng,
+      "--out",
+      telOut,
+    ]);
+    const tel = JSON.parse(readFileSync(telOut, "utf8")) as {
+      references: Array<{ roles: Record<string, { srgbHex: string }> }>;
+    };
+    const telHexes = Object.values(tel.references[0]?.roles ?? {}).map((r) =>
+      r.srgbHex.toUpperCase(),
+    );
+    assert.ok(telHexes.includes("#0050DC"));
+    assert.equal(telHexes.includes("#FF0000"), false);
+
+    const palOut = path.join(tmp, "trns-pal.json");
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      trnsPng,
+      "--out",
+      palOut,
+    ]);
+    const extPal = JSON.parse(readFileSync(palOut, "utf8")) as {
+      roles: Record<string, { srgbHex: string }>;
+    };
+    const extHexes = Object.values(extPal.roles).map((r) => r.srgbHex.toUpperCase());
+    assert.ok(extHexes.includes("#0050DC"));
+    assert.equal(extHexes.includes("#FF0000"), false);
+
+    // 2. a11y-audit fails closed on {} and uses APCA-W3 ^2.4 curve (#ADADAD on #000000 -> ~57.9 < 60)
+    const emptyPalPath = path.join(tmp, "empty-pal.json");
+    writeFileSync(emptyPalPath, "{}");
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/accessibility-audit/scripts/a11y-audit.mjs",
+            "palette",
+            "--palette",
+            emptyPalPath,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    const c = 0xad / 255;
+    const lin = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    const apcaEdgePath = path.join(tmp, "apca-edge.json");
+    writeFileSync(
+      apcaEdgePath,
+      JSON.stringify({
+        polarity: "single",
+        roles: {
+          canvas: { linearRgb: [0, 0, 0] },
+          surface: { linearRgb: [0, 0, 0] },
+          ink: { linearRgb: [lin, lin, lin] },
+        },
+      }),
+    );
+    let edgeStdout = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/accessibility-audit/scripts/a11y-audit.mjs",
+            "palette",
+            "--palette",
+            apcaEdgePath,
+          ],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          edgeStdout = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    const edgeJson = JSON.parse(edgeStdout) as {
+      contrastResults: Array<{ pair: string; apcaLc: number; status: string }>;
+    };
+    const edgeRow = edgeJson.contrastResults.find((r) => r.pair === "ink on canvas");
+    assert.ok(edgeRow);
+    assert.ok(
+      edgeRow.apcaLc < 60,
+      `Expected APCA-W3 Lc < 60 for #ADADAD on #000000, got ${edgeRow.apcaLc}`,
+    );
+    assert.equal(edgeRow.status, "fail_body");
+
+    // 3a. design-md lint: invalid color/dimension/typography values
+    const badTokensDoc = path.join(tmp, "INVALID-VALS.md");
+    writeFileSync(
+      badTokensDoc,
+      [
+        "---",
+        "name: Invalid Values",
+        "colors:",
+        '  primary: "not-a-color"',
+        "spacing:",
+        '  md: "banana"',
+        "typography:",
+        "  heading:",
+        '    fontSize: "huge"',
+        '    fontWeight: "superheavy"',
+        '    lineHeight: "-2"',
+        "---",
+        "",
+        "## Overview",
+        "## Colors",
+        "## Typography",
+        "## Layout",
+        "## Elevation & Depth",
+        "## Shapes",
+        "## Motion & Micro-interaction",
+        "## Voice & Content Strategy",
+        "## Components",
+        "## Do's and Don'ts",
+      ].join("\n"),
+    );
+    let lintOutA = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "lint", "--file", badTokensDoc],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          lintOutA = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    const lintParsedA = JSON.parse(lintOutA) as {
+      ok: boolean;
+      findings: Array<{ rule: string }>;
+    };
+    assert.equal(lintParsedA.ok, false);
+    assert.ok(lintParsedA.findings.some((f) => f.rule === "invalid-color-value"));
+    assert.ok(lintParsedA.findings.some((f) => f.rule === "invalid-dimension-value"));
+    assert.ok(lintParsedA.findings.some((f) => f.rule === "invalid-typography-value"));
+
+    // 3b. design-md lint: <= 10k stdout bound with truncated: true on large finding sets
+    const longPad = Array.from(
+      { length: 48 },
+      (_, i) => `  bad-${i}-extremely-long-token-name-to-inflate-finding-payload: "not-a-color"`,
+    ).join("\n");
+    const hugeFindingsDoc = path.join(tmp, "HUGE-FINDINGS.md");
+    writeFileSync(
+      hugeFindingsDoc,
+      [
+        "---",
+        "name: Huge Findings",
+        "colors:",
+        '  primary: "not-a-color"',
+        longPad,
+        "---",
+        "",
+        "## Overview",
+      ].join("\n"),
+    );
+    let lintOutB = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "lint", "--file", hugeFindingsDoc],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          lintOutB = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    assert.ok(lintOutB.length <= 10_000, `lint stdout exceeded 10k chars (${lintOutB.length})`);
+    const lintParsedB = JSON.parse(lintOutB) as {
+      ok: boolean;
+      truncated: boolean;
+      summary: { errors: number };
+    };
+    assert.equal(lintParsedB.ok, false);
+    assert.equal(lintParsedB.truncated, true);
+    assert.ok(lintParsedB.summary.errors >= 48);
+
+    // 4. compile-theme preserves prior valid files when invalid oklch aborts re-compile, and rejects symlink moodboard
+    const ws = path.join(tmp, "ws-atomic");
+    mkdirSync(ws, { recursive: true });
+    copyFileSync("assets/icon.png", path.join(ws, "moodboard.png"));
+    const wsPalPath = path.join(ws, "palette.json");
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(ws, "moodboard.png"),
+      "--out",
+      wsPalPath,
+    ]);
+    const compiledDir = path.join(tmp, "compiled-atomic");
+    execFileSync("node", [
+      "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      compiledDir,
+    ]);
+    const origPal = readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8");
+    const origCss = readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8");
+
+    const brokenPal = JSON.parse(readFileSync(wsPalPath, "utf8")) as {
+      roles: { ink: { oklch: { l: string } } };
+    };
+    brokenPal.roles.ink.oklch.l = "NaN";
+    writeFileSync(wsPalPath, JSON.stringify(brokenPal));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            ws,
+            "--out",
+            compiledDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.equal(readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8"), origPal);
+    assert.equal(readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8"), origCss);
+
+    // 5. build-studio & compile-theme reject symlink moodboard.png
+    const wsSym = path.join(tmp, "ws-sym");
+    mkdirSync(wsSym, { recursive: true });
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      "assets/icon.png",
+      "--out",
+      path.join(wsSym, "palette.json"),
+    ]);
+    const outsideImg = path.join(tmp, "outside.png");
+    copyFileSync("assets/icon.png", outsideImg);
+    symlinkSync(outsideImg, path.join(wsSym, "moodboard.png"));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/pds-theme-explorer/scripts/build-studio.mjs", "--workspace", wsSym],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            wsSym,
+            "--out",
+            path.join(tmp, "sym-out"),
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    // 6. design-md accepts orange, display-p3, and letterSpacing: normal; rejects negative fontSize & trailing garbage; bounds diff stdout
+    const validExtraDoc = path.join(tmp, "VALID-CSS4.md");
+    writeFileSync(
+      validExtraDoc,
+      [
+        "---",
+        "name: CSS4 Support",
+        "colors:",
+        '  primary: "orange"',
+        '  accent: "color(display-p3 0.2 0.6 0.9)"',
+        "typography:",
+        "  body:",
+        '    fontSize: "16px"',
+        "    fontWeight: 400",
+        '    lineHeight: "1.5"',
+        '    letterSpacing: "normal"',
+        "---",
+        "",
+        "## Overview",
+        "## Colors",
+        "## Typography",
+      ].join("\n"),
+    );
+    const validExtraLint = JSON.parse(
+      execFileSync(
+        "node",
+        ["skills/design-md/scripts/design-md.mjs", "lint", "--file", validExtraDoc],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; summary: { errors: number } };
+    assert.equal(validExtraLint.ok, true);
+    assert.equal(validExtraLint.summary.errors, 0);
+
+    const negFontDoc = path.join(tmp, "NEG-FONT.md");
+    writeFileSync(
+      negFontDoc,
+      [
+        "---",
+        "name: Bad Neg Font",
+        "colors:",
+        '  primary: "oklch(0.5 0.1 20 garbage)"',
+        "typography:",
+        "  body:",
+        '    fontSize: "-16px"',
+        "---",
+        "",
+        "## Overview",
+      ].join("\n"),
+    );
+    let negOut = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "lint", "--file", negFontDoc],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          negOut = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    assert.match(negOut, /invalid-color-value/);
+    assert.match(negOut, /invalid-typography-value/);
+
+    const diffBase = path.join(tmp, "DIFF-A.md");
+    const diffNext = path.join(tmp, "DIFF-B.md");
+    writeFileSync(diffBase, '---\nname: A\ncolors:\n  primary: "#111111"\n---\n\n## Overview\n');
+    const manyAdded = Array.from(
+      { length: 220 },
+      (_, i) => `  token-extremely-verbose-name-number-${i}-padding: "#223344"`,
+    ).join("\n");
+    writeFileSync(
+      diffNext,
+      `---\nname: B\ncolors:\n  primary: "#111111"\n${manyAdded}\n---\n\n## Overview\n`,
+    );
+    const diffStdout = execFileSync(
+      "node",
+      ["skills/design-md/scripts/design-md.mjs", "diff", "--before", diffBase, "--after", diffNext],
+      { encoding: "utf8" },
+    );
+    assert.ok(diffStdout.length <= 10_000, `diff stdout exceeded 10k chars (${diffStdout.length})`);
+    assert.equal((JSON.parse(diffStdout) as { truncated?: boolean }).truncated, true);
+
+    // 7. compile-theme rejects missing roles.ink WITHOUT clobbering existing compiled tokens/palette.json
+    copyFileSync("assets/icon.png", path.join(ws, "moodboard.png"));
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(ws, "moodboard.png"),
+      "--out",
+      wsPalPath,
+    ]);
+    execFileSync("node", [
+      "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      compiledDir,
+    ]);
+    const validPalSnap = readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8");
+    const validCssSnap = readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8");
+    const palWithoutInk = JSON.parse(readFileSync(wsPalPath, "utf8")) as {
+      roles: Record<string, unknown>;
+    };
+    delete palWithoutInk.roles.ink;
+    writeFileSync(wsPalPath, JSON.stringify(palWithoutInk));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            ws,
+            "--out",
+            compiledDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.equal(
+      readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8"),
+      validPalSnap,
+    );
+    assert.equal(readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8"), validCssSnap);
+
+    // 8. build-workbench rejects symlink aesthetic-decisions.md
+    const wbSymWs = path.join(tmp, "wb-sym");
+    mkdirSync(wbSymWs, { recursive: true });
+    symlinkSync(outsideImg, path.join(wbSymWs, "aesthetic-decisions.md"));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/pds-theme-explorer/scripts/build-workbench.mjs", "--workspace", wbSymWs],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
   });
 });

@@ -4,16 +4,19 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { createZip, type ZipInputEntry } from "./lib/zip.ts";
 
 const ALLOWLIST_FILES = new Set([
   "plugin.json",
   "mcp.json",
   "README.md",
+  "README.zh-CN.md",
   "LICENSE",
   "CHANGELOG.md",
 ]);
@@ -161,6 +164,6 @@ function main(): void {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main();
 }

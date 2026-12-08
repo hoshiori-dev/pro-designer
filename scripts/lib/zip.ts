@@ -13,6 +13,9 @@ export interface ZipParsedEntry {
   unixMode: number;
 }
 
+const MAX_ENTRY_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -39,6 +42,21 @@ export function crc32(buf: Buffer): number {
  * Normalizes timestamps so repeated runs produce byte-identical archives.
  */
 export function createZip(entries: ZipInputEntry[]): Buffer {
+  const seenNames = new Set<string>();
+  for (const entry of entries) {
+    if (
+      entry.name.includes("\0") ||
+      entry.name.startsWith("/") ||
+      entry.name.includes("\\") ||
+      entry.name.split("/").some((seg) => seg === "..")
+    ) {
+      throw new Error(`Invalid ZIP entry name '${entry.name}'.`);
+    }
+    if (seenNames.has(entry.name)) {
+      throw new Error(`Duplicate ZIP entry name '${entry.name}'.`);
+    }
+    seenNames.add(entry.name);
+  }
   const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
@@ -128,6 +146,8 @@ export function parseZip(zipBuffer: Buffer): ZipParsedEntry[] {
   const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
   const centralOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
   const entries: ZipParsedEntry[] = [];
+  const seenNames = new Set<string>();
+  let totalUncompressed = 0;
   let cursor = centralOffset;
 
   for (let i = 0; i < totalEntries; i++) {
@@ -143,8 +163,31 @@ export function parseZip(zipBuffer: Buffer): ZipParsedEntry[] {
     const commentLen = zipBuffer.readUInt16LE(cursor + 32);
     const extAttr = zipBuffer.readUInt32LE(cursor + 38);
     const localOffset = zipBuffer.readUInt32LE(cursor + 42);
+    if (cursor + 46 + nameLen + extraLen + commentLen > zipBuffer.length) {
+      throw new Error(`Truncated ZIP central directory record at offset ${cursor}.`);
+    }
     const name = zipBuffer.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
+
+    if (name.includes("\0")) {
+      throw new Error(`Invalid NUL byte in ZIP entry name.`);
+    }
+    if (seenNames.has(name)) {
+      throw new Error(`Duplicate ZIP entry name '${name}'.`);
+    }
+    seenNames.add(name);
+
+    if (uncompSize > MAX_ENTRY_UNCOMPRESSED_BYTES) {
+      throw new Error(
+        `ZIP entry '${name}' uncompressed size (${uncompSize}) exceeds ${MAX_ENTRY_UNCOMPRESSED_BYTES} bytes.`,
+      );
+    }
+    totalUncompressed += uncompSize;
+    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+      throw new Error(
+        `ZIP archive total uncompressed size exceeds ${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes.`,
+      );
+    }
 
     if (localOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localOffset) !== 0x04034b50) {
       throw new Error(`Invalid ZIP local file header for "${name}".`);
@@ -152,13 +195,24 @@ export function parseZip(zipBuffer: Buffer): ZipParsedEntry[] {
     const localNameLen = zipBuffer.readUInt16LE(localOffset + 26);
     const localExtraLen = zipBuffer.readUInt16LE(localOffset + 28);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > zipBuffer.length) {
+      throw new Error(`Truncated ZIP local payload for "${name}".`);
+    }
+    const localName = zipBuffer
+      .subarray(localOffset + 30, localOffset + 30 + localNameLen)
+      .toString("utf8");
+    if (localName !== name) {
+      throw new Error(
+        `ZIP central/local filename mismatch: central='${name}' vs local='${localName}'.`,
+      );
+    }
     const compressed = zipBuffer.subarray(dataStart, dataStart + compSize);
 
     let data: Buffer;
     if (method === 0) {
       data = Buffer.from(compressed);
     } else if (method === 8) {
-      data = inflateRawSync(compressed);
+      data = inflateRawSync(compressed, { maxOutputLength: MAX_ENTRY_UNCOMPRESSED_BYTES });
     } else {
       throw new Error(`Unsupported ZIP compression method ${method} for "${name}".`);
     }

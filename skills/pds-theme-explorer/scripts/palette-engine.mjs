@@ -40,6 +40,7 @@ function decodePng(buffer) {
   let colorType = 0;
   let interlace = 0;
   let palette = null;
+  let trns = null;
   const idatChunks = [];
 
   while (offset + 8 <= buffer.length) {
@@ -54,6 +55,9 @@ function decodePng(buffer) {
     offset = dataEnd + 4;
 
     if (type === "IHDR") {
+      if (data.length < 13) {
+        throw new Error("Corrupt PNG IHDR chunk (expected >= 13 bytes).");
+      }
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
       bitDepth = data[8] ?? 0;
@@ -61,6 +65,8 @@ function decodePng(buffer) {
       interlace = data[12] ?? 0;
     } else if (type === "PLTE") {
       palette = data;
+    } else if (type === "tRNS") {
+      trns = data;
     } else if (type === "IDAT") {
       idatChunks.push(data);
     } else if (type === "IEND") {
@@ -68,8 +74,10 @@ function decodePng(buffer) {
     }
   }
 
-  if (width <= 0 || height <= 0) {
-    throw new Error("PNG missing valid IHDR dimensions.");
+  if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width * height > 16_777_216) {
+    throw new Error(
+      `Invalid or oversized PNG IHDR dimensions (${width}x${height}; max 8192 per side, 16.7MP total).`,
+    );
   }
   if (bitDepth !== 8) {
     throw new Error(`Unsupported PNG bit depth ${bitDepth}; export an 8-bit PNG.`);
@@ -87,9 +95,11 @@ function decodePng(buffer) {
     throw new Error("Indexed PNG missing PLTE palette chunk.");
   }
 
-  const raw = inflateSync(Buffer.concat(idatChunks));
   const stride = width * bpp;
   const expectedLen = (stride + 1) * height;
+  const raw = inflateSync(Buffer.concat(idatChunks), {
+    maxOutputLength: Math.min(expectedLen + 1024, 70_000_000),
+  });
   if (raw.length < expectedLen) {
     throw new Error(`Corrupt PNG IDAT payload (expected ${expectedLen} bytes, got ${raw.length}).`);
   }
@@ -130,16 +140,26 @@ function decodePng(buffer) {
       rgba[out + 3] = unfiltered[idx + 3] ?? 255;
     } else if (colorType === 2) {
       const idx = i * 3;
-      rgba[out] = unfiltered[idx] ?? 0;
-      rgba[out + 1] = unfiltered[idx + 1] ?? 0;
-      rgba[out + 2] = unfiltered[idx + 2] ?? 0;
-      rgba[out + 3] = 255;
+      const r = unfiltered[idx] ?? 0;
+      const g = unfiltered[idx + 1] ?? 0;
+      const b = unfiltered[idx + 2] ?? 0;
+      rgba[out] = r;
+      rgba[out + 1] = g;
+      rgba[out + 2] = b;
+      const isTransparentKey =
+        trns &&
+        trns.length >= 6 &&
+        r === (trns.readUInt16BE(0) & 0xff) &&
+        g === (trns.readUInt16BE(2) & 0xff) &&
+        b === (trns.readUInt16BE(4) & 0xff);
+      rgba[out + 3] = isTransparentKey ? 0 : 255;
     } else if (colorType === 0) {
       const g = unfiltered[i] ?? 0;
       rgba[out] = g;
       rgba[out + 1] = g;
       rgba[out + 2] = g;
-      rgba[out + 3] = 255;
+      const isTransparentKey = trns && trns.length >= 2 && g === (trns.readUInt16BE(0) & 0xff);
+      rgba[out + 3] = isTransparentKey ? 0 : 255;
     } else if (colorType === 4) {
       const idx = i * 2;
       const g = unfiltered[idx] ?? 0;
@@ -148,11 +168,14 @@ function decodePng(buffer) {
       rgba[out + 2] = g;
       rgba[out + 3] = unfiltered[idx + 1] ?? 255;
     } else if (colorType === 3 && palette) {
-      const pIdx = (unfiltered[i] ?? 0) * 3;
-      rgba[out] = palette[pIdx] ?? 0;
-      rgba[out + 1] = palette[pIdx + 1] ?? 0;
-      rgba[out + 2] = palette[pIdx + 2] ?? 0;
-      rgba[out + 3] = 255;
+      const palEntry = unfiltered[i] ?? 0;
+      const pIdx = palEntry * 3;
+      if (pIdx + 2 < palette.length) {
+        rgba[out] = palette[pIdx];
+        rgba[out + 1] = palette[pIdx + 1];
+        rgba[out + 2] = palette[pIdx + 2];
+      }
+      rgba[out + 3] = trns && palEntry < trns.length ? trns[palEntry] : 255;
     }
   }
 
@@ -261,7 +284,8 @@ function round(num, decimals) {
 }
 
 function formatOklchCss(oklch) {
-  return `oklch(${round(oklch.l, 3)} ${round(oklch.c, 4)} ${round(oklch.h, 1)})`;
+  const h = ((oklch.h % 360) + 360) % 360;
+  return `oklch(${round(oklch.l, 3)} ${round(oklch.c, 4)} ${round(h, 1)})`;
 }
 
 // ---------- Contrast Audit: WCAG 2.1 & APCA-W3 ----------
@@ -279,11 +303,15 @@ function wcagContrastRatio(lin1, lin2) {
 }
 
 function apcaContrast(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linearChannelToSrgb(lin[0]);
+    const g = linearChannelToSrgb(lin[1]);
+    const b = linearChannelToSrgb(lin[2]);
+    return 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  };
   const softClamp = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yTxt = softClamp(txtY);
-  const yBg = softClamp(bgY);
+  const yTxt = softClamp(toY(textLin));
+  const yBg = softClamp(toY(bgLin));
 
   if (Math.abs(yBg - yTxt) < 0.0005) return 0;
   let sapc = 0;
@@ -464,10 +492,26 @@ function extractPaletteFromImage(imagePath, polarity, moodboardRef) {
     chromatic[1] ??
     primaryCluster;
 
+  const canvasRole = buildRole(0.6, canvasCluster.oklch, canvasCluster.anchor);
+  const surfaceRole = buildRole(0.2, surfaceOklch, canvasCluster.anchor);
+
+  const inkSolved = { ...inkOklch };
+  for (let i = 0; i < 40; i++) {
+    const { linearRgb } = oklchToSrgbAndLinear(inkSolved);
+    const cAudit = computeContrastPair(linearRgb, canvasRole.linearRgb);
+    const sAudit = computeContrastPair(linearRgb, surfaceRole.linearRgb);
+    if (cAudit.passBody && sAudit.passBody && cAudit.apcaLc >= 75 && sAudit.apcaLc >= 75) break;
+    const nextL = isLightCanvas
+      ? Math.max(0.06, inkSolved.l - 0.02)
+      : Math.min(0.98, inkSolved.l + 0.02);
+    if (Math.abs(nextL - inkSolved.l) < 1e-6) break;
+    inkSolved.l = round(nextL, 3);
+  }
+
   const roles = {
-    canvas: buildRole(0.6, canvasCluster.oklch, canvasCluster.anchor),
-    surface: buildRole(0.2, surfaceOklch, canvasCluster.anchor),
-    ink: buildRole(0.1, inkOklch, inkCandidate?.anchor ?? { x: 0.5, y: 0.5 }),
+    canvas: canvasRole,
+    surface: surfaceRole,
+    ink: buildRole(0.1, inkSolved, inkCandidate?.anchor ?? { x: 0.5, y: 0.5 }),
     primaryAccent: buildRole(0.07, primaryCluster.oklch, primaryCluster.anchor),
     secondaryHighlight: buildRole(0.03, secondaryCluster.oklch, secondaryCluster.anchor),
   };
@@ -637,6 +681,18 @@ function validatePaletteObject(palette) {
   if (!palette.contrastAudit?.inkOnCanvas) {
     errors.push("Missing contrastAudit.inkOnCanvas.");
   }
+  if (palette.polarity === "dual") {
+    if (!palette.alternateRoles || typeof palette.alternateRoles !== "object") {
+      errors.push("Dual-polarity palette must define alternateRoles.");
+    } else {
+      for (const role of requiredRoles) {
+        const alt = palette.alternateRoles[role];
+        if (!alt?.oklch || typeof alt.srgbHex !== "string") {
+          errors.push(`alternateRoles.${role} is missing valid oklch or srgbHex.`);
+        }
+      }
+    }
+  }
   return errors;
 }
 
@@ -677,6 +733,24 @@ function main() {
   }
 
   const cmd = parsed.positional[0];
+  const allowedByCmd = {
+    extract: new Set(["image", "out", "polarity", "moodboard-ref"]),
+    recompute: new Set(["palette", "out"]),
+    validate: new Set(["palette"]),
+  };
+  const allowed = allowedByCmd[cmd];
+  if (!allowed) {
+    process.stderr.write(
+      `Unknown subcommand '${cmd}'. Expected extract, recompute, or validate.\n`,
+    );
+    process.exit(2);
+  }
+  for (const k of Object.keys(parsed.flags)) {
+    if (!allowed.has(k)) {
+      process.stderr.write(`Unknown flag '--${k}' for '${cmd}'. Run with --help.\n`);
+      process.exit(2);
+    }
+  }
   try {
     if (cmd === "extract") {
       const imagePath = parsed.flags.image;

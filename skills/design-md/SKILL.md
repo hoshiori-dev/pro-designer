@@ -50,4 +50,4 @@ Create, validate, compare, and export compliant Google Labs `DESIGN.md` specific
      --out theme.css
    ```
 
-Done when: `design-md.mjs lint --file <DESIGN.md>` exits `0` with zero broken token or external `@`-references.
+Done when: `design-md.mjs lint --file <DESIGN.md>` exits `0` with `0` errors and `0` `broken-ref` warnings.

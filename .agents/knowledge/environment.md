@@ -5,7 +5,7 @@ Read this when configuring the dev environment, checking installed tools or cred
 ## Container & Runtimes
 
 - Base environment: `.devcontainer/devcontainer.json` (`mcr.microsoft.com/devcontainers/base:resolute`, `remoteUser: vscode`, setup via `.devcontainer/setup.sh`).
-- Core runtimes: `node` (>= 20.0.0, verified v26.14.0), `pnpm`, `uv`, `gh`.
+- Core runtimes: `node` (maintainer `scripts/*.ts` require `>= 22.18.0` for native Type Stripping, verified v26.14.0; shipped `.mjs` scripts target `>= 20.0.0`), `pnpm`, `uv`, `gh`.
 - Dev & gate tools: `just`, `biome` (via `pnpm exec biome`), `pre-commit`, `betterleaks`, `openspec`.
 - Non-interactive defaults: `PAGER=cat`, `NO_COLOR=1` (exported by `justfile`).
 
@@ -16,7 +16,6 @@ Never print, copy, or commit secret values. Present in the maintainer container:
 - `~/.config/gh/hosts.yml`: GitHub CLI session (`gist`, `read:org`, `repo`, `workflow` scopes).
 - `SSH_AUTH_SOCK` & VS Code `git-credential-helper`: host-forwarded push/signing reach.
 - Network: open inside the devcontainer; maintainers review changes between tasks.
-- Runtime plugin secrets: `OPENROUTER_API_KEY` belongs only in the user's host MCP environment, never in repository `.env` or shell history.
 
 ## Deliberately Absent Tools
 

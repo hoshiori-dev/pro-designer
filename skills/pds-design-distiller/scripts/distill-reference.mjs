@@ -1,8 +1,18 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import dns from "node:dns/promises";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 
 const HELP_TEXT = `Usage:
@@ -93,11 +103,15 @@ function wcagRatio(lin1, lin2) {
 }
 
 function apcaLc(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linToSrgb(lin[0]);
+    const g = linToSrgb(lin[1]);
+    const b = linToSrgb(lin[2]);
+    return 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  };
   const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yt = soft(txtY);
-  const yb = soft(bgY);
+  const yt = soft(toY(textLin));
+  const yb = soft(toY(bgLin));
   if (Math.abs(yb - yt) < 0.0005) return 0;
   if (yb > yt) {
     const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
@@ -146,10 +160,6 @@ function buildContrastAudit(roles) {
 
 async function loadPlaywright() {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
-  try {
-    const m = unwrap(await import("playwright"));
-    if (m) return m;
-  } catch {}
   const tryReq = async (base) => {
     try {
       const req = createRequire(base);
@@ -162,13 +172,273 @@ async function loadPlaywright() {
     } catch {}
     return null;
   };
-  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
-  if (cwdHit) return cwdHit;
+  const explicit = (process.env.PDS_PLAYWRIGHT_PATH ?? "").trim();
+  if (explicit) {
+    const hit = await tryReq(explicit);
+    if (hit) return hit;
+  }
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const pluginData = (process.env.PLUGIN_DATA ?? "").trim();
+  if (pluginData && pluginData !== "$" + "{PLUGIN_DATA}") {
+    const hit = await tryReq(path.join(pluginData, "package.json"));
+    if (hit) return hit;
+  }
   for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
     const hit = await tryReq(path.join(dir, "_"));
     if (hit) return hit;
   }
+  if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+    if (cwdHit) return cwdHit;
+  }
   return null;
+}
+
+function parseIpv6Words(ip) {
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const sides = clean.split("::");
+  if (sides.length > 2) return null;
+  const parseSide = (part) => {
+    if (!part) return [];
+    const segs = part.split(":");
+    const words = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (seg.includes(".")) {
+        if (i !== segs.length - 1) return null;
+        const octets = seg.split(".");
+        if (octets.length !== 4) return null;
+        const nums = octets.map((o) => (/^\d+$/.test(o) ? Number(o) : -1));
+        if (nums.some((n) => n < 0 || n > 255)) return null;
+        words.push((nums[0] << 8) | nums[1], (nums[2] << 8) | nums[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) return null;
+        words.push(Number.parseInt(seg, 16));
+      }
+    }
+    return words;
+  };
+  const left = parseSide(sides[0]);
+  if (!left) return null;
+  if (sides.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(sides[1]);
+  if (!right) return null;
+  const fill = 8 - left.length - right.length;
+  if (fill < 1) return null;
+  return [...left, ...new Array(fill).fill(0), ...right];
+}
+
+function classifyIp(rawIp) {
+  const ip = rawIp
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const classifyV4 = (a, b) => {
+    if (a === 127) return { isLoopback: true, isDisallowedNonLoopback: false };
+    const bad =
+      a === 0 ||
+      a === 10 ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224;
+    return { isLoopback: false, isDisallowedNonLoopback: bad };
+  };
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split(".").map((n) => Number.parseInt(n, 10));
+    return classifyV4(a, b);
+  }
+  if (net.isIPv6(ip)) {
+    const words = parseIpv6Words(ip);
+    if (!words) return { isLoopback: false, isDisallowedNonLoopback: true };
+    const isV4Mapped =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0xffff;
+    const isV4Compat =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0 &&
+      (words[6] !== 0 || words[7] > 1);
+    if (isV4Mapped || isV4Compat) {
+      return classifyV4((words[6] >> 8) & 0xff, words[6] & 0xff);
+    }
+    const isOne =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0 &&
+      words[6] === 0 &&
+      words[7] === 1;
+    if (isOne) return { isLoopback: true, isDisallowedNonLoopback: false };
+    const isUnspecified = words.every((w) => w === 0);
+    const isUla = (words[0] & 0xfe00) === 0xfc00;
+    const isLinkLocal = (words[0] & 0xffc0) === 0xfe80;
+    const isMulticast = (words[0] & 0xff00) === 0xff00;
+    return {
+      isLoopback: false,
+      isDisallowedNonLoopback: isUnspecified || isUla || isLinkLocal || isMulticast,
+    };
+  }
+  return { isLoopback: false, isDisallowedNonLoopback: true };
+}
+
+function isDisallowedNonLoopbackIp(rawIp) {
+  return classifyIp(rawIp).isDisallowedNonLoopback;
+}
+
+function isLoopbackIpOrHost(host) {
+  const h = host
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  if (h === "localhost") return true;
+  return net.isIP(h) !== 0 && classifyIp(h).isLoopback;
+}
+
+function getEffectivePort(u) {
+  return u.port || (u.protocol === "https:" ? "443" : "80");
+}
+
+function getLoopbackPort(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return isLoopbackIpOrHost(u.hostname) ? getEffectivePort(u) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function validateBrowserRequestUrl(
+  rawUrl,
+  { allowedLoopbackPort = null, allowFile = false } = {},
+) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (u.protocol === "data:" || u.protocol === "blob:" || rawUrl === "about:blank") {
+    return rawUrl;
+  }
+  if (u.protocol === "file:") {
+    if (!allowFile) {
+      throw new Error(`Refusing file:// request from remote origin: ${rawUrl}`);
+    }
+    const targetPath = fileURLToPath(u);
+    const lst = lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file URL target: ${rawUrl}`);
+    }
+    const realTarget = realpathSync(targetPath);
+    const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    const ok = allowedRoots.some(
+      (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
+    );
+    if (!ok) {
+      throw new Error(`Refusing file:// URL outside workspace or temp dir: ${rawUrl}`);
+    }
+    return rawUrl;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`Refusing unsupported URL protocol '${u.protocol}'.`);
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const reqPort = getEffectivePort(u);
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error(`Refusing metadata host '${host}'.`);
+  }
+  if (isLoopbackIpOrHost(host)) {
+    if (allowedLoopbackPort === null || reqPort !== allowedLoopbackPort) {
+      throw new Error(`Refusing unauthorized loopback endpoint '${host}:${reqPort}'.`);
+    }
+    return rawUrl;
+  }
+  if (net.isIP(host)) {
+    if (isDisallowedNonLoopbackIp(host)) {
+      throw new Error(`Refusing private or link-local IP '${host}'.`);
+    }
+  } else {
+    const recs = await dns.lookup(host, { all: true });
+    if (!recs.length) {
+      throw new Error(`Refusing host '${host}' with no DNS records.`);
+    }
+    for (const r of recs) {
+      const c = classifyIp(r.address);
+      if (c.isDisallowedNonLoopback) {
+        throw new Error(`Refusing host '${host}' resolving to private or link-local IP.`);
+      }
+      if (c.isLoopback && (allowedLoopbackPort === null || reqPort !== allowedLoopbackPort)) {
+        throw new Error(
+          `Refusing host '${host}' resolving to unauthorized loopback port '${reqPort}'.`,
+        );
+      }
+    }
+  }
+  return rawUrl;
+}
+
+async function validateWebUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (u.protocol === "file:") {
+    const targetPath = fileURLToPath(u);
+    if (!/\.(html|htm)$/i.test(targetPath)) {
+      throw new Error(`Refusing non-HTML file:// URL in web telemetry: ${rawUrl}`);
+    }
+    const lst = lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file URL target: ${rawUrl}`);
+    }
+    const realTarget = realpathSync(targetPath);
+    const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    const ok = allowedRoots.some(
+      (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
+    );
+    if (!ok) {
+      throw new Error(`Refusing file:// URL outside workspace or temp dir: ${rawUrl}`);
+    }
+    return rawUrl;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(
+      `Unsupported URL protocol '${u.protocol}'. Use http:, https:, or workspace file:// .html.`,
+    );
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error(`Refusing metadata host '${host}'.`);
+  }
+  if (net.isIP(host)) {
+    if (isDisallowedNonLoopbackIp(host)) {
+      throw new Error(`Refusing private or link-local IP '${host}'.`);
+    }
+  } else if (host !== "localhost") {
+    const recs = await dns.lookup(host, { all: true });
+    if (recs.some((r) => isDisallowedNonLoopbackIp(r.address))) {
+      throw new Error(`Refusing host '${host}' resolving to private or link-local IP.`);
+    }
+  }
+  return rawUrl;
 }
 
 function paethPredictor(a, b, c) {
@@ -193,29 +463,47 @@ function decodePngPixels(filePath) {
   let bitDepth = 0;
   let colorType = 0;
   let palette = null;
+  let trns = null;
   const idatChunks = [];
   while (offset + 8 <= buffer.length) {
     const length = buffer.readUInt32BE(offset);
     const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
-    const data = buffer.subarray(offset + 8, offset + 8 + length);
-    offset += 12 + length;
+    const dataEnd = offset + 8 + length;
+    if (dataEnd + 4 > buffer.length) {
+      throw new Error(`Truncated PNG chunk '${type}' in ${filePath}.`);
+    }
+    const data = buffer.subarray(offset + 8, dataEnd);
+    offset = dataEnd + 4;
     if (type === "IHDR") {
+      if (data.length < 13) throw new Error(`Corrupt PNG IHDR chunk in ${filePath}.`);
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
       bitDepth = data[8] ?? 0;
       colorType = data[9] ?? 0;
       if ((data[12] ?? 0) !== 0) throw new Error("Interlaced PNGs are not supported.");
     } else if (type === "PLTE") palette = data;
+    else if (type === "tRNS") trns = data;
     else if (type === "IDAT") idatChunks.push(data);
     else if (type === "IEND") break;
+  }
+  if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width * height > 16_777_216) {
+    throw new Error(`Invalid or oversized PNG dimensions (${width}x${height}).`);
   }
   if (bitDepth !== 8) throw new Error(`Unsupported PNG bit depth ${bitDepth}; expected 8-bit.`);
   const bpp = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType];
   if (!bpp) throw new Error(`Unsupported PNG color type ${colorType}.`);
+  if (colorType === 3 && !palette) throw new Error("Indexed PNG missing PLTE palette chunk.");
 
-  const raw = inflateSync(Buffer.concat(idatChunks));
   const stride = width * bpp;
-  const pixels = new Uint8Array(width * height * 3);
+  const expectedLen = (stride + 1) * height;
+  const raw = inflateSync(Buffer.concat(idatChunks), {
+    maxOutputLength: Math.min(expectedLen + 1024, 70_000_000),
+  });
+  if (raw.length < expectedLen) {
+    throw new Error(`Corrupt PNG IDAT payload (expected ${expectedLen} bytes, got ${raw.length}).`);
+  }
+
+  const pixels = new Uint8Array(width * height * 4);
   const prevRow = new Uint8Array(stride);
   const currRow = new Uint8Array(stride);
 
@@ -232,24 +520,52 @@ function decodePngPixels(filePath) {
       else if (filter === 2) rec = (xVal + b) & 0xff;
       else if (filter === 3) rec = (xVal + ((a + b) >> 1)) & 0xff;
       else if (filter === 4) rec = (xVal + paethPredictor(a, b, c)) & 0xff;
+      else if (filter !== 0) throw new Error(`Unsupported PNG scanline filter type ${filter}.`);
       currRow[i] = rec;
     }
     for (let x = 0; x < width; x++) {
-      const outOff = (y * width + x) * 3;
+      const outOff = (y * width + x) * 4;
       const srcOff = x * bpp;
-      if (colorType === 0 || colorType === 4) {
+      if (colorType === 0) {
+        const g = currRow[srcOff];
+        pixels[outOff] = g;
+        pixels[outOff + 1] = g;
+        pixels[outOff + 2] = g;
+        const isTransparentKey = trns && trns.length >= 2 && g === (trns.readUInt16BE(0) & 0xff);
+        pixels[outOff + 3] = isTransparentKey ? 0 : 255;
+      } else if (colorType === 4) {
         pixels[outOff] = currRow[srcOff];
         pixels[outOff + 1] = currRow[srcOff];
         pixels[outOff + 2] = currRow[srcOff];
-      } else if (colorType === 3) {
-        const idx = currRow[srcOff] * 3;
-        pixels[outOff] = palette[idx];
-        pixels[outOff + 1] = palette[idx + 1];
-        pixels[outOff + 2] = palette[idx + 2];
+        pixels[outOff + 3] = currRow[srcOff + 1];
+      } else if (colorType === 3 && palette) {
+        const pIdx = currRow[srcOff];
+        const idx = pIdx * 3;
+        if (idx + 2 < palette.length) {
+          pixels[outOff] = palette[idx];
+          pixels[outOff + 1] = palette[idx + 1];
+          pixels[outOff + 2] = palette[idx + 2];
+        }
+        pixels[outOff + 3] = trns && pIdx < trns.length ? trns[pIdx] : 255;
+      } else if (colorType === 2) {
+        const r = currRow[srcOff];
+        const g = currRow[srcOff + 1];
+        const b = currRow[srcOff + 2];
+        pixels[outOff] = r;
+        pixels[outOff + 1] = g;
+        pixels[outOff + 2] = b;
+        const isTransparentKey =
+          trns &&
+          trns.length >= 6 &&
+          r === (trns.readUInt16BE(0) & 0xff) &&
+          g === (trns.readUInt16BE(2) & 0xff) &&
+          b === (trns.readUInt16BE(4) & 0xff);
+        pixels[outOff + 3] = isTransparentKey ? 0 : 255;
       } else {
         pixels[outOff] = currRow[srcOff];
         pixels[outOff + 1] = currRow[srcOff + 1];
         pixels[outOff + 2] = currRow[srcOff + 2];
+        pixels[outOff + 3] = currRow[srcOff + 3];
       }
     }
     prevRow.set(currRow);
@@ -270,7 +586,7 @@ async function decodeImagePixels(filePath) {
   const uri = `data:${mime};base64,${readFileSync(filePath).toString("base64")}`;
   const browser = await playwright.chromium.launch();
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ javaScriptEnabled: false });
     return await page.evaluate(async (dataUri) => {
       const img = new Image();
       img.src = dataUri;
@@ -284,17 +600,20 @@ async function decodeImagePixels(filePath) {
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
       const data = ctx.getImageData(0, 0, w, h).data;
-      const rgb = [];
-      for (let i = 0; i < data.length; i += 4) rgb.push(data[i], data[i + 1], data[i + 2]);
-      return { width: img.width, height: img.height, sampleWidth: w, sampleHeight: h, pixels: rgb };
+      return {
+        width: img.width,
+        height: img.height,
+        sampleWidth: w,
+        sampleHeight: h,
+        pixels: Array.from(data),
+      };
     }, uri);
   } finally {
     await browser.close();
   }
 }
 
-function summarizeColorSamples(samples) {
-  // samples: Array<{ lab: [L,a,b], lch: {l,c,h}, lin: [r,g,b], weight: number, x: number, y: number }>
+function clusterOklabSamples(samples) {
   const clusters = [];
   const totalW = samples.reduce((s, p) => s + p.weight, 0) || 1;
   for (const s of samples) {
@@ -321,7 +640,7 @@ function summarizeColorSamples(samples) {
       best.w += s.weight;
     }
   }
-  const enriched = clusters
+  return clusters
     .map((c) => ({
       lch: oklabToOklch(c.lab),
       lab: c.lab,
@@ -330,30 +649,39 @@ function summarizeColorSamples(samples) {
       y: c.y,
     }))
     .sort((a, b) => b.areaRatio - a.areaRatio);
+}
 
-  const canvasItem = enriched[0] ?? { lch: { l: 0.96, c: 0.01, h: 90 }, x: 0.1, y: 0.1 };
+function summarizeColorSamples(bgSamples, fgSamples = bgSamples) {
+  const bgClusters = clusterOklabSamples(bgSamples);
+  const fgClusters = fgSamples === bgSamples ? bgClusters : clusterOklabSamples(fgSamples);
+  const allClusters = fgSamples === bgSamples ? bgClusters : [...bgClusters, ...fgClusters];
+
+  const canvasItem = bgClusters[0] ?? { lch: { l: 0.96, c: 0.01, h: 90 }, x: 0.1, y: 0.1 };
   const isLightCanvas = canvasItem.lch.l >= 0.55;
 
-  const inkCandidates = [...enriched].sort((a, b) =>
+  const inkPool = fgClusters.length > 0 ? fgClusters : bgClusters;
+  const inkCandidates = [...inkPool].sort((a, b) =>
     isLightCanvas ? a.lch.l - b.lch.l : b.lch.l - a.lch.l,
   );
-  let inkItem = inkCandidates[0] ?? {
-    lch: { l: isLightCanvas ? 0.2 : 0.94, c: 0.015, h: 250 },
-    x: 0.5,
-    y: 0.5,
+  let inkOklch = inkCandidates[0]?.lch ?? {
+    l: isLightCanvas ? 0.2 : 0.94,
+    c: 0.015,
+    h: canvasItem.lch.h,
   };
-  if (Math.abs(inkItem.lch.l - canvasItem.lch.l) < 0.4) {
-    inkItem = {
-      lch: { l: isLightCanvas ? 0.2 : 0.94, c: 0.015, h: canvasItem.lch.h },
-      x: 0.5,
-      y: 0.5,
+  const inkAnchor = inkCandidates[0]
+    ? { x: inkCandidates[0].x, y: inkCandidates[0].y }
+    : { x: 0.5, y: 0.5 };
+  if (Math.abs(inkOklch.l - canvasItem.lch.l) < 0.4) {
+    inkOklch = {
+      l: isLightCanvas ? 0.2 : 0.94,
+      c: 0.015,
+      h: canvasItem.lch.h,
     };
   }
 
-  const surfaceItem = enriched.find(
+  const surfaceItem = bgClusters.find(
     (x) =>
       x !== canvasItem &&
-      x !== inkItem &&
       x.lch.c < 0.09 &&
       Math.abs(x.lch.l - canvasItem.lch.l) >= 0.03 &&
       (isLightCanvas ? x.lch.l >= 0.72 : x.lch.l <= 0.36),
@@ -369,8 +697,17 @@ function summarizeColorSamples(samples) {
     y: 0.25,
   };
 
-  const byChroma = enriched
-    .filter((x) => x !== canvasItem && x !== inkItem)
+  const canvasRole = buildRole(0.6, canvasItem.lch, { x: canvasItem.x, y: canvasItem.y });
+  const surfaceRole = buildRole(0.2, surfaceItem.lch, { x: surfaceItem.x, y: surfaceItem.y });
+  inkOklch = solveInkContrastForBoth(
+    inkOklch,
+    canvasRole.linearRgb,
+    surfaceRole.linearRgb,
+    !isLightCanvas,
+  );
+
+  const byChroma = allClusters
+    .filter((x) => x !== canvasItem && x !== surfaceItem)
     .sort((a, b) => b.lch.c - a.lch.c);
   const accentItem = byChroma[0] ?? { lch: { l: 0.62, c: 0.16, h: 28 }, x: 0.7, y: 0.4 };
   const highlightItem = byChroma[1] ?? {
@@ -384,9 +721,9 @@ function summarizeColorSamples(samples) {
   };
 
   const roles = {
-    canvas: buildRole(0.6, canvasItem.lch, { x: canvasItem.x, y: canvasItem.y }),
-    surface: buildRole(0.2, surfaceItem.lch, { x: surfaceItem.x, y: surfaceItem.y }),
-    ink: buildRole(0.1, inkItem.lch, { x: inkItem.x, y: inkItem.y }),
+    canvas: canvasRole,
+    surface: surfaceRole,
+    ink: buildRole(0.1, inkOklch, inkAnchor),
     primaryAccent: buildRole(0.07, accentItem.lch, { x: accentItem.x, y: accentItem.y }),
     secondaryHighlight: buildRole(0.03, highlightItem.lch, {
       x: highlightItem.x,
@@ -394,7 +731,8 @@ function summarizeColorSamples(samples) {
     }),
   };
 
-  const chromas = samples.map((s) => s.lch.c).sort((a, b) => a - b);
+  const allSamples = fgSamples === bgSamples ? bgSamples : [...bgSamples, ...fgSamples];
+  const chromas = allSamples.map((s) => s.lch.c).sort((a, b) => a - b);
   return {
     polarity: isLightCanvas ? "light" : "dark",
     medianChroma: round(chromas[Math.floor(chromas.length * 0.5)] ?? 0, 4),
@@ -417,7 +755,9 @@ async function analyzeImageFile(filePath) {
   let borderCount = 0;
   for (let y = 0; y < sh; y += stepY) {
     for (let x = 0; x < sw; x += stepX) {
-      const off = (y * sw + x) * 3;
+      const off = (y * sw + x) * 4;
+      const alpha = px[off + 3] ?? 255;
+      if (alpha < 128) continue;
       const lin = [
         srgbToLin(px[off] / 255),
         srgbToLin(px[off + 1] / 255),
@@ -431,6 +771,9 @@ async function analyzeImageFile(filePath) {
         borderCount++;
       }
     }
+  }
+  if (samples.length === 0) {
+    throw new Error(`Image '${filePath}' has no opaque pixels (alpha >= 128).`);
   }
 
   const colorStats = summarizeColorSamples(samples);
@@ -450,7 +793,8 @@ async function analyzeImageFile(filePath) {
   };
 }
 
-async function analyzeWebPage(url) {
+async function analyzeWebPage(rawUrl) {
+  const url = await validateWebUrl(rawUrl);
   const playwright = await loadPlaywright();
   if (!playwright) {
     throw new Error(
@@ -459,8 +803,78 @@ async function analyzeWebPage(url) {
   }
   const browser = await playwright.chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(url, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    let allowedLoopbackPort = getLoopbackPort(url);
+    const allowFile = url.startsWith("file:");
+    let curUrl = url;
+
+    for (let hop = 0; hop <= 5; hop++) {
+      let blockedNavError = null;
+      let pendingRedirectUrl = null;
+      await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await context.route("**/*", async (route) => {
+        const reqUrl = route.request().url();
+        try {
+          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile });
+          if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
+            await route.continue();
+            return;
+          }
+          const isMainNav =
+            route.request().isNavigationRequest() && route.request().frame() === page.mainFrame();
+          let subUrl = reqUrl;
+          let resp = await route.fetch({ maxRedirects: 0, timeout: 15000 });
+          if (isMainNav && resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+            const nextUrl = new URL(resp.headers().location, reqUrl).toString();
+            await validateBrowserRequestUrl(nextUrl, { allowedLoopbackPort, allowFile: false });
+            pendingRedirectUrl = nextUrl;
+            await route.abort("aborted").catch(() => {});
+            return;
+          }
+          for (
+            let subHops = 0;
+            subHops < 5 && resp.status() >= 300 && resp.status() < 400;
+            subHops++
+          ) {
+            const loc = resp.headers().location;
+            if (!loc) break;
+            const nextSub = new URL(loc, subUrl).toString();
+            await validateBrowserRequestUrl(nextSub, { allowedLoopbackPort, allowFile: false });
+            subUrl = nextSub;
+            resp = await route.fetch({ url: subUrl, maxRedirects: 0, timeout: 15000 });
+          }
+          if (resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+            throw new Error(`Too many HTTP redirects (>5) blocked from ${reqUrl}.`);
+          }
+          await route.fulfill({ response: resp });
+        } catch (err) {
+          if (route.request().isNavigationRequest() && !blockedNavError) {
+            blockedNavError = err instanceof Error ? err : new Error(String(err));
+          }
+          await route.abort("blockedbyclient").catch(() => {});
+        }
+      });
+
+      await page.goto(curUrl, { waitUntil: "networkidle", timeout: 25000 }).catch((err) => {
+        if (!blockedNavError && !pendingRedirectUrl && !/Timeout/i.test(String(err))) {
+          throw err;
+        }
+      });
+      if (blockedNavError) {
+        throw blockedNavError;
+      }
+      if (!pendingRedirectUrl) {
+        break;
+      }
+      if (hop === 5) {
+        throw new Error(`Too many main-frame HTTP redirects (>5) starting from ${url}.`);
+      }
+      if (getLoopbackPort(pendingRedirectUrl) === null) {
+        allowedLoopbackPort = null;
+      }
+      curUrl = pendingRedirectUrl;
+    }
 
     const antiBot = await page.evaluate(() => {
       const title = document.title || "";
@@ -481,14 +895,55 @@ async function analyzeWebPage(url) {
     }
 
     const domData = await page.evaluate(() => {
-      const parseCssRgb = (str) => {
-        const m = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,/\s]+([0-9.]+))?/.exec(
-          str || "",
-        );
-        if (!m) return null;
-        const alpha = m[4] === undefined ? 1 : Number(m[4]);
-        return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+      const probeCanvas = document.createElement("canvas");
+      probeCanvas.width = 1;
+      probeCanvas.height = 1;
+      const probeCtx = probeCanvas.getContext("2d", { willReadFrequently: true });
+      const parseCssColor = (str) => {
+        if (!str || str === "transparent") return null;
+        const m =
+          /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,/\s]+([0-9.]+%?))?\s*\)$/i.exec(
+            str,
+          );
+        if (m) {
+          let alpha = 1;
+          if (m[4] !== undefined) {
+            alpha = m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
+          }
+          return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3]), alpha];
+        }
+        if (!probeCtx) return null;
+        probeCtx.clearRect(0, 0, 1, 1);
+        probeCtx.fillStyle = "rgba(0,0,0,0)";
+        probeCtx.fillStyle = str;
+        probeCtx.fillRect(0, 0, 1, 1);
+        const px = probeCtx.getImageData(0, 0, 1, 1).data;
+        if (px[3] < 13) return null;
+        return [px[0], px[1], px[2], px[3] / 255];
       };
+      const compositeOver = (fgRgba, bgRgb) => {
+        const a = Math.max(0, Math.min(1, fgRgba[3]));
+        return [
+          Math.round(fgRgba[0] * a + bgRgb[0] * (1 - a)),
+          Math.round(fgRgba[1] * a + bgRgb[1] * (1 - a)),
+          Math.round(fgRgba[2] * a + bgRgb[2] * (1 - a)),
+        ];
+      };
+      const resolveBackdropRgb = (el) => {
+        let backdrop = [255, 255, 255];
+        const chain = [];
+        let p = el.parentElement;
+        while (p) {
+          chain.unshift(p);
+          p = p.parentElement;
+        }
+        for (const anc of chain) {
+          const abg = parseCssColor(getComputedStyle(anc).backgroundColor);
+          if (abg) backdrop = compositeOver(abg, backdrop);
+        }
+        return backdrop;
+      };
+
       const bgSamples = [];
       const fgSamples = [];
       const fontFamilies = new Set();
@@ -503,6 +958,14 @@ async function analyzeWebPage(url) {
       let shadowCount = 0;
       let borderCount = 0;
 
+      const htmlBg = parseCssColor(getComputedStyle(document.documentElement).backgroundColor);
+      const bodyBg = document.body
+        ? parseCssColor(getComputedStyle(document.body).backgroundColor)
+        : null;
+      if (!htmlBg && !bodyBg) {
+        bgSamples.push({ rgb: [255, 255, 255], weight: 1440 * 900 });
+      }
+
       const els = [
         document.documentElement,
         document.body,
@@ -513,11 +976,23 @@ async function analyzeWebPage(url) {
         const cs = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         const area = Math.max(1, rect.width * rect.height);
-        const bg = parseCssRgb(cs.backgroundColor);
-        if (bg) bgSamples.push({ rgb: bg, weight: Math.min(area, 1440 * 900) });
-        const fg = parseCssRgb(cs.color);
-        if (fg && rect.width > 0 && rect.height > 0)
-          fgSamples.push({ rgb: fg, weight: Math.min(area, 20000) });
+        const backdropRgb = resolveBackdropRgb(el);
+        const bgRgba = parseCssColor(cs.backgroundColor);
+        const effectiveBgRgb = bgRgba ? compositeOver(bgRgba, backdropRgb) : backdropRgb;
+        if (bgRgba && area > 0) {
+          bgSamples.push({ rgb: effectiveBgRgb, weight: Math.min(area, 1440 * 900) });
+        }
+
+        const hasDirectText = Array.from(el.childNodes).some(
+          (n) => n.nodeType === 3 && n.textContent && n.textContent.trim().length > 0,
+        );
+        const fgRgba = parseCssColor(cs.color);
+        if (fgRgba && hasDirectText && rect.width > 0 && rect.height > 0) {
+          fgSamples.push({
+            rgb: compositeOver(fgRgba, effectiveBgRgb),
+            weight: Math.min(area, 20000),
+          });
+        }
 
         if (cs.fontFamily) fontFamilies.add(cs.fontFamily);
         const fs = Number.parseFloat(cs.fontSize);
@@ -582,19 +1057,23 @@ async function analyzeWebPage(url) {
       };
     });
 
-    const colorSamples = [...domData.bgSamples, ...domData.fgSamples].map((item, idx, arr) => {
-      const lin = item.rgb.map((v) => srgbToLin(v / 255));
-      const lab = linToOklab(lin);
-      return {
-        lab,
-        lch: oklabToOklch(lab),
-        lin,
-        weight: item.weight,
-        x: round((idx % 10) / 10, 2),
-        y: round(idx / (arr.length || 1), 2),
-      };
-    });
-    const colorStats = summarizeColorSamples(colorSamples);
+    const toSampleList = (rawList) =>
+      rawList.map((item, idx, arr) => {
+        const lin = item.rgb.map((v) => srgbToLin(v / 255));
+        const lab = linToOklab(lin);
+        return {
+          lab,
+          lch: oklabToOklch(lab),
+          lin,
+          weight: item.weight,
+          x: round((idx % 10) / 10, 2),
+          y: round(idx / (arr.length || 1), 2),
+        };
+      });
+    const colorStats = summarizeColorSamples(
+      toSampleList(domData.bgSamples),
+      toSampleList(domData.fgSamples),
+    );
 
     return {
       kind: "web",
@@ -609,7 +1088,7 @@ async function analyzeWebPage(url) {
   }
 }
 
-function makeScale(baseOklch, maxC) {
+function makeScale(baseOklch, maxC, curveParams = { chromaPeakL: 0.58, hueShiftDeg: 4.0 }) {
   const stops = [
     ["50", 0.97],
     ["100", 0.93],
@@ -625,18 +1104,23 @@ function makeScale(baseOklch, maxC) {
   ];
   const scale = {};
   for (const [stop, L] of stops) {
-    const f = Math.max(0.18, 1 - Math.abs(L - 0.58) * 1.45);
-    scale[stop] = `oklch(${L} ${round(maxC * f, 4)} ${round(baseOklch.h, 1)})`;
+    const f = Math.max(0.18, 1 - Math.abs(L - curveParams.chromaPeakL) * 1.45);
+    const h = (((baseOklch.h + (L - 0.55) * curveParams.hueShiftDeg) % 360) + 360) % 360;
+    scale[stop] = `oklch(${L} ${round(maxC * f, 4)} ${round(h, 1)})`;
   }
   return scale;
 }
 
-function solveInkContrast(inkOklch, canvasLin, wantLightInk) {
+function solveInkContrastForBoth(inkOklch, canvasLin, surfaceLin, wantLightInk) {
   let l = inkOklch.l;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 45; i++) {
     const { linearRgb } = oklchToLinear({ l, c: inkOklch.c, h: inkOklch.h });
-    if (apcaLc(linearRgb, canvasLin) >= 75) break;
-    l = wantLightInk ? Math.min(0.98, l + 0.02) : Math.max(0.08, l - 0.02);
+    const cOk = apcaLc(linearRgb, canvasLin) >= 75 && wcagRatio(linearRgb, canvasLin) >= 4.5;
+    const sOk = apcaLc(linearRgb, surfaceLin) >= 75 && wcagRatio(linearRgb, surfaceLin) >= 4.5;
+    if (cOk && sOk) break;
+    const nextL = wantLightInk ? Math.min(0.98, l + 0.02) : Math.max(0.06, l - 0.02);
+    if (Math.abs(nextL - l) < 1e-6) break;
+    l = nextL;
   }
   return { ...inkOklch, l: round(l, 3) };
 }
@@ -655,7 +1139,12 @@ function flipRoleLightness(roles) {
   );
   const wantLightInk = canvas.oklch.l < 0.55;
   const rawInk = { ...roles.ink.oklch, l: flipL(roles.ink.oklch.l) };
-  const solvedInk = solveInkContrast(rawInk, canvas.linearRgb, wantLightInk);
+  const solvedInk = solveInkContrastForBoth(
+    rawInk,
+    canvas.linearRgb,
+    surface.linearRgb,
+    wantLightInk,
+  );
   return {
     canvas,
     surface,
@@ -719,20 +1208,23 @@ function seedWorkspace(flags) {
   };
   if (flip) roles = flipRoleLightness(roles);
 
+  const curveParams = { chromaPeakL: round(roles.primaryAccent.oklch.l, 2), hueShiftDeg: 4.0 };
   const palette = {
     version: "1.0",
     polarity,
     moodboardRef: "./moodboard.png",
     roles,
     tonalScales: {
-      curveParams: { chromaPeakL: round(roles.primaryAccent.oklch.l, 2), hueShiftDeg: 4.0 },
+      curveParams,
       primaryAccent: makeScale(
         roles.primaryAccent.oklch,
         Math.max(0.08, roles.primaryAccent.oklch.c),
+        curveParams,
       ),
       neutral: makeScale(
         roles.canvas.oklch,
         Math.min(0.025, Math.max(0.008, roles.canvas.oklch.c)),
+        curveParams,
       ),
     },
     contrastAudit: buildContrastAudit(roles),
@@ -902,4 +1394,9 @@ async function main() {
   }
 }
 
-main();
+main().catch((err) => {
+  process.stderr.write(
+    `distill-reference failed: ${err instanceof Error ? err.message : String(err)}\n`,
+  );
+  process.exit(1);
+});

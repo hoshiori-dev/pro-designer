@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { extractRelativeLinks } from "./lib/frontmatter.ts";
 
 const MAX_AGENTS_MD_LINES = 120;
@@ -12,7 +13,6 @@ const REQUIRED_PATHS = [
   "tsconfig.json",
   "package.json",
   "plugin.json",
-  "mcp.json",
   ".pre-commit-config.yaml",
   ".github/workflows/checks.yml",
   ".github/PULL_REQUEST_TEMPLATE.md",
@@ -219,6 +219,6 @@ function main(): void {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main();
 }

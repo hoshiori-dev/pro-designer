@@ -5,6 +5,25 @@ All notable user-facing changes to **Pro Designer** will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-08
+
+### Removed
+
+- Removed the bundled `openrouter-image` MCP server and root `mcp.json`. `pds-theme-explorer` and `pds-design-distiller` now use a host-agnostic image generation priority (host native image tool or user-configured image MCP, falling back to designer-supplied `moodboard.png`).
+
+### Security
+
+- Hardened Playwright browser navigation in `pds-design-distiller`, `accessibility-audit`, and `pds-handoff`: unified IPv4/IPv6 private/loopback address checks (including hex IPv4-mapped forms), scoped loopback access to the explicit initial port, preserved native browser redirect origins while dropping loopback authorization on off-loopback hops, and tightened Playwright module loading.
+- Blocked symlink traversal and symlink overwrite targets across `pds-theme-compiler`, `build-studio.mjs`, and `build-workbench.mjs`, and enforced strict PNG bounds checks and HTML/XSS escaping.
+- Hardened `release.yml` to separate read-only verification/build from least-privilege `contents: write` publishing, validate SemVer tags via `env`, and pass `GH_REPO` explicitly.
+
+### Fixed
+
+- `pds-design-distiller`: separated web background/foreground sampling, added CSS Color 4 (`oklch()`, `color(display-p3 ...)`, named colors) with Porter-Duff alpha compositing over element backdrops, and decoded PNG `tRNS` transparency.
+- `accessibility-audit`: aligned APCA calculation with the APCA-W3 luminance curve and failed closed when required color roles are missing.
+- `design-md`: hardened YAML parsing and cycle detection, tightened CSS Color 4 / dimension / font-size / `letterSpacing: normal` validation, validated finite `oklch` scaffold inputs, and bounded `lint`/`diff` stdout within 10k chars.
+- `pds-theme-compiler` & `pds-theme-explorer`: pre-validated required 5-role color maps before writing outputs (preventing partial clobbering on error), fixed dark-first dual polarity and code-fence sanitization, preserved Studio slider focus, and decoded PNG `tRNS` in Studio.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
