@@ -2,24 +2,24 @@
 
 ## Purpose
 
-Distills a mature `.pro-designer/workspace/` into a portable, zero-boilerplate elastic Theme Skill containing aesthetic decisions, rationale, anti-patterns, `DESIGN.md`, deterministic tokens, and rendered visuals.
+Distills a mature `.pro-designer/workspace/` into a portable, zero-boilerplate Theme Skill containing a Google Labs-compliant zero-loss `DESIGN.md`, a slim operational router `SKILL.md`, deterministic tokens, rendered visuals, and emergent references.
 
 ## Requirements
 
-### Requirement: Zero Sandbox Code Leakage
+### Requirement: Zero Sandbox and Reference Leakage
 
-`pds-theme-compiler` and `compile-theme.mjs` SHALL forbid copying any `_cases_sandbox/` files or HTML/JSX/Vue/Svelte/JS/TS template source into the output Theme Skill directory.
+`pds-theme-compiler` and `compile-theme.mjs` SHALL forbid copying any `_cases_sandbox/` or `_references/` files or HTML/JSX/Vue/Svelte/JS/TS template source into the output Theme Skill directory.
 
-#### Scenario: Compiler rejects sandbox or template code leakage
+#### Scenario: Compiler rejects sandbox, reference, or template code leakage
 
-- **WHEN** `compile-theme.mjs --verify-only` inspects a Theme Skill containing `.html` or `.tsx` files or `_cases_sandbox` references
+- **WHEN** `compile-theme.mjs --verify-only` inspects a Theme Skill containing `.html`, `.tsx`, `_references/`, or `_cases_sandbox` references
 - **THEN** it exits `1` naming the leaking paths and how to remove them
 
-### Requirement: Deterministic Tokens, Design Doc, and 16:9 Spec Card
+### Requirement: Zero-Loss Google Labs DESIGN.md, Tokens, and 16:9 Spec Card
 
-`compile-theme.mjs` SHALL emit `tokens/palette.json`, `tokens/theme.css`, `DESIGN.md`, and `visuals/moodboard.png`, while `render-palette-card.mjs` renders the 1920x1080 16:9 4-quadrant `visuals/palette-spec.png` from the final `palette.json` (and supports `--emit-html` for deterministic preview/testing).
+`compile-theme.mjs` SHALL emit `tokens/palette.json`, `tokens/theme.css`, `visuals/moodboard.png`, and a `DESIGN.md` conforming to the Google Labs `DESIGN.md` specification (YAML tokens, canonical section order, and valid `@`-references) while preserving area weights (`%`), sRGB fallback/P3 gamut notes, tonal curve settings, APCA Lc + WCAG contrast metrics, and workspace rationale, while `render-palette-card.mjs` renders the 1920x1080 16:9 `visuals/palette-spec.png`.
 
-#### Scenario: Theme compilation produces self-contained package
+#### Scenario: Compiled Theme Skill DESIGN.md passes Google Labs spec lint
 
-- **WHEN** `compile-theme.mjs` compiles a valid workspace
-- **THEN** the target Theme Skill includes `tokens/palette.json`, `tokens/theme.css`, `DESIGN.md`, `visuals/moodboard.png`, and emergent-only `references/`
+- **WHEN** `compile-theme.mjs` compiles a valid workspace into a Theme Skill
+- **THEN** the emitted `DESIGN.md` passes `design-md.mjs lint` with `0` errors and preserves all role weights, APCA Lc values, and `tokens/palette.json` / `tokens/theme.css` artifacts

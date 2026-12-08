@@ -85,8 +85,30 @@ function demoteHeadings(markdown) {
     .trim();
 }
 
+function formatYamlScale(indent, entries) {
+  return Object.entries(entries ?? {})
+    .map(([stop, val]) => `${" ".repeat(indent)}"${stop}": "${val}"`)
+    .join("\n");
+}
+
+function formatRoleBlock(indent, roles) {
+  const pad = " ".repeat(indent);
+  const roleMap = {
+    canvas: roles.canvas,
+    surface: roles.surface,
+    ink: roles.ink,
+    "primary-accent": roles.primaryAccent,
+    "secondary-highlight": roles.secondaryHighlight,
+  };
+  return Object.entries(roleMap)
+    .filter(([, data]) => Boolean(data?.oklch))
+    .map(([k, data]) => `${pad}${k}: "${formatOklch(data.oklch)}"`)
+    .join("\n");
+}
+
 function buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec) {
-  const roleRows = Object.entries(palette.roles)
+  const r = palette.roles;
+  const roleRows = Object.entries(r)
     .map(
       ([role, data]) =>
         `| \`${role}\` | ${Math.round(data.weight * 100)}% | \`${formatOklch(data.oklch)}\` | \`${data.srgbHex}\`${data.srgbClipped ? " (P3 gamut-mapped)" : ""} |`,
@@ -97,34 +119,201 @@ function buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec) {
     ? demoteHeadings(decisionsText)
     : "Distilled from .pro-designer/workspace/aesthetic-decisions.md.";
 
-  const specLine = hasPaletteSpec
-    ? "- Palette Spec Card: [visuals/palette-spec.png](./visuals/palette-spec.png)"
+  const specAnchor = hasPaletteSpec
+    ? "- Palette Spec Card: `@visuals/palette-spec.png`"
     : "- Palette Spec Card: `visuals/palette-spec.png` (pending `render-palette-card.mjs` export)";
 
-  return `# ${themeName} Design System
+  const dualBlock =
+    palette.polarity === "dual" && palette.alternateRoles
+      ? `  light:\n${formatRoleBlock(4, r)}\n  dark:\n${formatRoleBlock(4, palette.alternateRoles)}\n`
+      : "";
 
-## Color Roles & Visual Weight
+  const cp = palette.tonalScales?.curveParams ?? { chromaPeakL: 0.62, hueShiftDeg: 4 };
+  const audit = palette.contrastAudit ?? {};
+  const fmtPair = (pair) => `APCA Lc ${pair?.apcaLc ?? "n/a"}, WCAG ${pair?.wcagRatio ?? "n/a"}:1`;
 
-| Role | Weight | Oklch (Source of Truth) | sRGB Fallback |
-|---|---|---|---|
-${roleRows}
+  return `---
+version: alpha
+name: "${themeName}"
+description: "Portable Oklch design system compiled by Pro Designer (${palette.polarity} polarity)."
+omitted:
+  - section: voice
+    reason: "Visual and interaction theme package; product copy voice is set per host app."
+  - section: components
+    reason: "Portable zero-template Theme Skill; consume semantic tokens without hardcoded markup."
+---
 
-## Contrast & Polarity
+# ${themeName} Design System
 
-- Polarity: \`${palette.polarity}\`
-- Ink on Canvas: APCA Lc ${palette.contrastAudit?.inkOnCanvas?.apcaLc ?? "n/a"}, WCAG ${palette.contrastAudit?.inkOnCanvas?.wcagRatio ?? "n/a"}:1
-- Accent on Canvas: APCA Lc ${palette.contrastAudit?.accentOnCanvas?.apcaLc ?? "n/a"}, WCAG ${palette.contrastAudit?.accentOnCanvas?.wcagRatio ?? "n/a"}:1
+## Overview
 
-## Aesthetic Decisions & Rationale
+Aesthetic system compiled from converged exploration (${palette.polarity} polarity). Normative visual anchors and engineering tokens:
+
+- Palette Baseline: \`@tokens/palette.json\`
+- Progressive CSS Variables: \`@tokens/theme.css\`
+- Moodboard Anchor: \`@visuals/moodboard.png\`
+${specAnchor}
+
+### Workspace Aesthetic Decisions & Rationale
 
 ${bodyDecisions}
 
-## Visual Anchors
+## Colors
 
-- Moodboard: [visuals/moodboard.png](./visuals/moodboard.png)
-${specLine}
-- Tokens: [tokens/theme.css](./tokens/theme.css) and [tokens/palette.json](./tokens/palette.json)
+\`\`\`yaml
+colors:
+  primary: "${formatOklch(r.primaryAccent.oklch)}"
+  secondary: "${formatOklch(r.secondaryHighlight.oklch)}"
+  neutral: "${formatOklch(r.canvas.oklch)}"
+${formatRoleBlock(2, r)}
+  accent-scale:
+${formatYamlScale(4, palette.tonalScales?.primaryAccent)}
+  neutral-scale:
+${formatYamlScale(4, palette.tonalScales?.neutral)}
+${dualBlock}\`\`\`
+
+### Semantic Roles & Area Weights
+
+| Role | Area Weight | Oklch (Source of Truth) | sRGB Fallback |
+| --- | --- | --- | --- |
+${roleRows}
+
+### Tonal Curve Parameters
+
+- \`chromaPeakL\`: \`${cp.chromaPeakL}\` · \`hueShiftDeg\`: \`${cp.hueShiftDeg}\` (sampling coordinates preserved in \`@tokens/palette.json\`).
+
+### Perceptual Contrast & Readability Matrix
+
+- **Ink on Canvas:** ${fmtPair(audit.inkOnCanvas)}
+- **Ink on Surface:** ${fmtPair(audit.inkOnSurface)}
+- **Accent on Canvas:** ${fmtPair(audit.accentOnCanvas)}
+
+## Typography
+
+\`\`\`yaml
+typography:
+  headline-lg:
+    fontFamily: "system-ui, sans-serif"
+    fontSize: 40px
+    fontWeight: 600
+    lineHeight: 1.15
+    letterSpacing: -0.02em
+  body-md:
+    fontFamily: "system-ui, sans-serif"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 1.6
+  label-sm:
+    fontFamily: "ui-monospace, monospace"
+    fontSize: 12px
+    fontWeight: 500
+    lineHeight: 1.2
+    letterSpacing: 0.04em
+\`\`\`
+
+Refine font stacks, fluid \`clamp()\` scales, and CJK fallback \`@font-face\` metrics in prose or conditional \`references/\` when non-default typography rules emerged during probing.
+
+## Layout
+
+\`\`\`yaml
+spacing:
+  xs: 4px
+  sm: 8px
+  md: 16px
+  lg: 24px
+  xl: 48px
+\`\`\`
+
+Follow the spatial rhythm and container containment guidelines captured in \`## Overview\`.
+
+## Elevation & Depth
+
+Prefer tonal surface stepping (\`canvas\` vs \`surface\`) and subtle hairline contrast borders aligned with the theme polarity rather than heavy drop shadows.
+
+## Shapes
+
+\`\`\`yaml
+rounded:
+  none: 0px
+  sm: 4px
+  md: 8px
+  lg: 12px
+\`\`\`
+
+## Motion & Micro-interaction
+
+\`\`\`yaml
+motion:
+  state-change:
+    duration: 120ms
+    delay: 0ms
+    timingFunction: ease-out
+  surface-enter:
+    duration: 240ms
+    delay: 0ms
+    timingFunction: cubic-bezier(0.2, 0, 0, 1)
+\`\`\`
+
+Honor \`prefers-reduced-motion: reduce\` across interactive transitions and emergent medium-specific animations.
+
+## Do's and Don'ts
+
+- Do consume semantic CSS variables (\`--pds-canvas\`, \`--pds-surface\`, \`--pds-ink\`, \`--pds-primary-accent\`) with sRGB fallbacks first.
+- Do preserve the extracted visual area ratios and APCA/WCAG contrast floors verified above.
+- Don't hand-edit sRGB hex values without recomputing Oklch coordinates and contrast checks.
+- Don't import sandbox template markup or unapproved raw reference assets into production bundles.
 `;
+}
+
+function verifyDesignMdStructure(designMdPath, errors) {
+  if (!existsSync(designMdPath)) return;
+  const text = readFileSync(designMdPath, "utf8");
+  if (!text.startsWith("---\n")) {
+    errors.push("DESIGN.md must begin with YAML frontmatter ('---') per Google Labs spec.");
+  }
+  const canonicalOrder = [
+    "overview",
+    "colors",
+    "typography",
+    "layout",
+    "elevation & depth",
+    "shapes",
+    "motion & micro-interaction",
+    "voice & content strategy",
+    "components",
+    "do's and don'ts",
+  ];
+  const seen = new Set();
+  let lastIdx = -1;
+  let inFence = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().startsWith("```")) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const m = /^##\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const heading = m[1].toLowerCase();
+    if (seen.has(heading)) {
+      errors.push(`DESIGN.md contains duplicate section heading '## ${m[1]}'.`);
+      continue;
+    }
+    seen.add(heading);
+    const idx = canonicalOrder.indexOf(heading);
+    if (idx !== -1) {
+      if (idx < lastIdx) {
+        errors.push(`DESIGN.md section '## ${m[1]}' is out of canonical section order.`);
+      } else {
+        lastIdx = idx;
+      }
+    }
+  }
+  for (const req of ["overview", "colors", "do's and don'ts"]) {
+    if (!seen.has(req)) {
+      errors.push(`DESIGN.md missing required canonical section '${req}'.`);
+    }
+  }
 }
 
 function scanForLeakage(dir, rootDir, errors) {
@@ -132,7 +321,11 @@ function scanForLeakage(dir, rootDir, errors) {
     const abs = path.join(dir, entry.name);
     const rel = path.relative(rootDir, abs);
     if (entry.isDirectory()) {
-      if (entry.name === "_cases_sandbox" || entry.name === "node_modules") {
+      if (
+        entry.name === "_cases_sandbox" ||
+        entry.name === "_references" ||
+        entry.name === "node_modules"
+      ) {
         errors.push(`Forbidden sandbox directory inside Theme Skill: ${rel}`);
         continue;
       }
@@ -147,6 +340,9 @@ function scanForLeakage(dir, rootDir, errors) {
       const content = readFileSync(abs, "utf8");
       if (content.includes("_cases_sandbox")) {
         errors.push(`${rel} references forbidden '_cases_sandbox' path.`);
+      }
+      if (content.includes("_references")) {
+        errors.push(`${rel} references forbidden '_references' path.`);
       }
     }
   }
@@ -171,6 +367,7 @@ function verifyThemeDir(themeDir, requireSkillMd) {
     }
   }
   scanForLeakage(themeDir, themeDir, errors);
+  verifyDesignMdStructure(path.join(themeDir, "DESIGN.md"), errors);
   return errors;
 }
 
