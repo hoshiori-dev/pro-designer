@@ -197,67 +197,135 @@ async function loadPlaywright() {
   return null;
 }
 
-function isDisallowedNonLoopbackIp(rawIp) {
-  let ip = rawIp.trim().toLowerCase();
-  if (ip.startsWith("::ffff:")) {
-    const tail = ip.slice(7);
-    if (net.isIPv4(tail)) ip = tail;
-    else {
-      const hm = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-      if (hm) {
-        const hi = Number.parseInt(hm[1], 16);
-        const lo = Number.parseInt(hm[2], 16);
-        ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+function parseIpv6Words(ip) {
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const sides = clean.split("::");
+  if (sides.length > 2) return null;
+  const parseSide = (part) => {
+    if (!part) return [];
+    const segs = part.split(":");
+    const words = [];
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (seg.includes(".")) {
+        if (i !== segs.length - 1) return null;
+        const octets = seg.split(".");
+        if (octets.length !== 4) return null;
+        const nums = octets.map((o) => (/^\d+$/.test(o) ? Number(o) : -1));
+        if (nums.some((n) => n < 0 || n > 255)) return null;
+        words.push((nums[0] << 8) | nums[1], (nums[2] << 8) | nums[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(seg)) return null;
+        words.push(Number.parseInt(seg, 16));
       }
     }
-  }
+    return words;
+  };
+  const left = parseSide(sides[0]);
+  if (!left) return null;
+  if (sides.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(sides[1]);
+  if (!right) return null;
+  const fill = 8 - left.length - right.length;
+  if (fill < 1) return null;
+  return [...left, ...new Array(fill).fill(0), ...right];
+}
+
+function classifyIp(rawIp) {
+  const ip = rawIp
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const classifyV4 = (a, b) => {
+    if (a === 127) return { isLoopback: true, isDisallowedNonLoopback: false };
+    const bad =
+      a === 0 ||
+      a === 10 ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224;
+    return { isLoopback: false, isDisallowedNonLoopback: bad };
+  };
   if (net.isIPv4(ip)) {
-    if (ip.startsWith("127.")) return false;
     const [a, b] = ip.split(".").map((n) => Number.parseInt(n, 10));
-    if (a === 0 || a === 10 || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127))
-      return true;
-    if ((a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224) return true;
-    return false;
+    return classifyV4(a, b);
   }
   if (net.isIPv6(ip)) {
-    if (ip === "::1") return false;
-    if (
-      ip === "::" ||
-      ip.startsWith("fc") ||
-      ip.startsWith("fd") ||
-      ip.startsWith("fe8") ||
-      ip.startsWith("fe9") ||
-      ip.startsWith("fea") ||
-      ip.startsWith("feb") ||
-      ip.startsWith("ff")
-    ) {
-      return true;
+    const words = parseIpv6Words(ip);
+    if (!words) return { isLoopback: false, isDisallowedNonLoopback: true };
+    const isV4Mapped =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0xffff;
+    const isV4Compat =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0 &&
+      (words[6] !== 0 || words[7] > 1);
+    if (isV4Mapped || isV4Compat) {
+      return classifyV4((words[6] >> 8) & 0xff, words[6] & 0xff);
     }
-    return false;
+    const isOne =
+      words[0] === 0 &&
+      words[1] === 0 &&
+      words[2] === 0 &&
+      words[3] === 0 &&
+      words[4] === 0 &&
+      words[5] === 0 &&
+      words[6] === 0 &&
+      words[7] === 1;
+    if (isOne) return { isLoopback: true, isDisallowedNonLoopback: false };
+    const isUnspecified = words.every((w) => w === 0);
+    const isUla = (words[0] & 0xfe00) === 0xfc00;
+    const isLinkLocal = (words[0] & 0xffc0) === 0xfe80;
+    const isMulticast = (words[0] & 0xff00) === 0xff00;
+    return {
+      isLoopback: false,
+      isDisallowedNonLoopback: isUnspecified || isUla || isLinkLocal || isMulticast,
+    };
   }
-  return true;
+  return { isLoopback: false, isDisallowedNonLoopback: true };
+}
+
+function isDisallowedNonLoopbackIp(rawIp) {
+  return classifyIp(rawIp).isDisallowedNonLoopback;
 }
 
 function isLoopbackIpOrHost(host) {
-  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
-  if (h === "localhost" || h === "::1") return true;
-  const unmapped = h.startsWith("::ffff:") && net.isIPv4(h.slice(7)) ? h.slice(7) : h;
-  return net.isIPv4(unmapped) && unmapped.startsWith("127.");
+  const h = host
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  if (h === "localhost") return true;
+  return net.isIP(h) !== 0 && classifyIp(h).isLoopback;
 }
 
-function isLoopbackUrl(rawUrl) {
+function getEffectivePort(u) {
+  return u.port || (u.protocol === "https:" ? "443" : "80");
+}
+
+function getLoopbackPort(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    return isLoopbackIpOrHost(u.hostname);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return isLoopbackIpOrHost(u.hostname) ? getEffectivePort(u) : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 async function validateBrowserRequestUrl(
   rawUrl,
-  { allowLoopback = false, allowFile = false } = {},
+  { allowedLoopbackPort = null, allowFile = false } = {},
 ) {
   let u;
   try {
@@ -291,26 +359,35 @@ async function validateBrowserRequestUrl(
     throw new Error(`Refusing unsupported URL protocol '${u.protocol}'.`);
   }
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const reqPort = getEffectivePort(u);
   if (host === "metadata.google.internal" || host === "metadata.goog") {
     throw new Error(`Refusing metadata host '${host}'.`);
   }
-  if (!allowLoopback && isLoopbackIpOrHost(host)) {
-    throw new Error(`Refusing unauthorized loopback host '${host}'.`);
+  if (isLoopbackIpOrHost(host)) {
+    if (allowedLoopbackPort === null || reqPort !== allowedLoopbackPort) {
+      throw new Error(`Refusing unauthorized loopback endpoint '${host}:${reqPort}'.`);
+    }
+    return rawUrl;
   }
   if (net.isIP(host)) {
     if (isDisallowedNonLoopbackIp(host)) {
       throw new Error(`Refusing private or link-local IP '${host}'.`);
     }
-  } else if (host !== "localhost") {
+  } else {
     const recs = await dns.lookup(host, { all: true });
-    if (
-      !recs.length ||
-      recs.some(
-        (r) =>
-          isDisallowedNonLoopbackIp(r.address) || (!allowLoopback && isLoopbackIpOrHost(r.address)),
-      )
-    ) {
-      throw new Error(`Refusing host '${host}' resolving to disallowed or unauthorized IP.`);
+    if (!recs.length) {
+      throw new Error(`Refusing host '${host}' with no DNS records.`);
+    }
+    for (const r of recs) {
+      const c = classifyIp(r.address);
+      if (c.isDisallowedNonLoopback) {
+        throw new Error(`Refusing host '${host}' resolving to private or link-local IP.`);
+      }
+      if (c.isLoopback && (allowedLoopbackPort === null || reqPort !== allowedLoopbackPort)) {
+        throw new Error(
+          `Refusing host '${host}' resolving to unauthorized loopback port '${reqPort}'.`,
+        );
+      }
     }
   }
   return rawUrl;
@@ -727,43 +804,76 @@ async function analyzeWebPage(rawUrl) {
   const browser = await playwright.chromium.launch();
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const allowLoopback = isLoopbackUrl(url);
-    const allowFile = url.startsWith("file:");
-    let blockedNavError = null;
-    await context.route("**/*", async (route) => {
-      const reqUrl = route.request().url();
-      try {
-        await validateBrowserRequestUrl(reqUrl, { allowLoopback, allowFile });
-        if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
-          await route.continue();
-          return;
-        }
-        let curUrl = reqUrl;
-        let resp = await route.fetch({ maxRedirects: 0, timeout: 15000 });
-        for (let hops = 0; hops < 5 && resp.status() >= 300 && resp.status() < 400; hops++) {
-          const loc = resp.headers().location;
-          if (!loc) break;
-          const nextUrl = new URL(loc, curUrl).toString();
-          await validateBrowserRequestUrl(nextUrl, { allowLoopback, allowFile: false });
-          curUrl = nextUrl;
-          resp = await route.fetch({ url: curUrl, maxRedirects: 0, timeout: 15000 });
-        }
-        if (resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
-          throw new Error(`Too many HTTP redirects (>5) blocked from ${reqUrl}.`);
-        }
-        await route.fulfill({ response: resp });
-      } catch (err) {
-        if (route.request().isNavigationRequest() && !blockedNavError) {
-          blockedNavError = err instanceof Error ? err : new Error(String(err));
-        }
-        await route.abort("blockedbyclient").catch(() => {});
-      }
-    });
-
     const page = await context.newPage();
-    await page.goto(url, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
-    if (blockedNavError) {
-      throw blockedNavError;
+    let allowedLoopbackPort = getLoopbackPort(url);
+    const allowFile = url.startsWith("file:");
+    let curUrl = url;
+
+    for (let hop = 0; hop <= 5; hop++) {
+      let blockedNavError = null;
+      let pendingRedirectUrl = null;
+      await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await context.route("**/*", async (route) => {
+        const reqUrl = route.request().url();
+        try {
+          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile });
+          if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
+            await route.continue();
+            return;
+          }
+          const isMainNav =
+            route.request().isNavigationRequest() && route.request().frame() === page.mainFrame();
+          let subUrl = reqUrl;
+          let resp = await route.fetch({ maxRedirects: 0, timeout: 15000 });
+          if (isMainNav && resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+            const nextUrl = new URL(resp.headers().location, reqUrl).toString();
+            await validateBrowserRequestUrl(nextUrl, { allowedLoopbackPort, allowFile: false });
+            pendingRedirectUrl = nextUrl;
+            await route.abort("aborted").catch(() => {});
+            return;
+          }
+          for (
+            let subHops = 0;
+            subHops < 5 && resp.status() >= 300 && resp.status() < 400;
+            subHops++
+          ) {
+            const loc = resp.headers().location;
+            if (!loc) break;
+            const nextSub = new URL(loc, subUrl).toString();
+            await validateBrowserRequestUrl(nextSub, { allowedLoopbackPort, allowFile: false });
+            subUrl = nextSub;
+            resp = await route.fetch({ url: subUrl, maxRedirects: 0, timeout: 15000 });
+          }
+          if (resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+            throw new Error(`Too many HTTP redirects (>5) blocked from ${reqUrl}.`);
+          }
+          await route.fulfill({ response: resp });
+        } catch (err) {
+          if (route.request().isNavigationRequest() && !blockedNavError) {
+            blockedNavError = err instanceof Error ? err : new Error(String(err));
+          }
+          await route.abort("blockedbyclient").catch(() => {});
+        }
+      });
+
+      await page.goto(curUrl, { waitUntil: "networkidle", timeout: 25000 }).catch((err) => {
+        if (!blockedNavError && !pendingRedirectUrl && !/Timeout/i.test(String(err))) {
+          throw err;
+        }
+      });
+      if (blockedNavError) {
+        throw blockedNavError;
+      }
+      if (!pendingRedirectUrl) {
+        break;
+      }
+      if (hop === 5) {
+        throw new Error(`Too many main-frame HTTP redirects (>5) starting from ${url}.`);
+      }
+      if (getLoopbackPort(pendingRedirectUrl) === null) {
+        allowedLoopbackPort = null;
+      }
+      curUrl = pendingRedirectUrl;
     }
 
     const antiBot = await page.evaluate(() => {
@@ -800,7 +910,7 @@ async function analyzeWebPage(rawUrl) {
           if (m[4] !== undefined) {
             alpha = m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
           }
-          return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+          return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3]), alpha];
         }
         if (!probeCtx) return null;
         probeCtx.clearRect(0, 0, 1, 1);
@@ -808,8 +918,32 @@ async function analyzeWebPage(rawUrl) {
         probeCtx.fillStyle = str;
         probeCtx.fillRect(0, 0, 1, 1);
         const px = probeCtx.getImageData(0, 0, 1, 1).data;
-        return px[3] < 13 ? null : [px[0], px[1], px[2]];
+        if (px[3] < 13) return null;
+        return [px[0], px[1], px[2], px[3] / 255];
       };
+      const compositeOver = (fgRgba, bgRgb) => {
+        const a = Math.max(0, Math.min(1, fgRgba[3]));
+        return [
+          Math.round(fgRgba[0] * a + bgRgb[0] * (1 - a)),
+          Math.round(fgRgba[1] * a + bgRgb[1] * (1 - a)),
+          Math.round(fgRgba[2] * a + bgRgb[2] * (1 - a)),
+        ];
+      };
+      const resolveBackdropRgb = (el) => {
+        let backdrop = [255, 255, 255];
+        const chain = [];
+        let p = el.parentElement;
+        while (p) {
+          chain.unshift(p);
+          p = p.parentElement;
+        }
+        for (const anc of chain) {
+          const abg = parseCssColor(getComputedStyle(anc).backgroundColor);
+          if (abg) backdrop = compositeOver(abg, backdrop);
+        }
+        return backdrop;
+      };
+
       const bgSamples = [];
       const fgSamples = [];
       const fontFamilies = new Set();
@@ -824,10 +958,11 @@ async function analyzeWebPage(rawUrl) {
       let shadowCount = 0;
       let borderCount = 0;
 
-      const hasRootBg =
-        Boolean(parseCssColor(getComputedStyle(document.documentElement).backgroundColor)) ||
-        Boolean(document.body && parseCssColor(getComputedStyle(document.body).backgroundColor));
-      if (!hasRootBg) {
+      const htmlBg = parseCssColor(getComputedStyle(document.documentElement).backgroundColor);
+      const bodyBg = document.body
+        ? parseCssColor(getComputedStyle(document.body).backgroundColor)
+        : null;
+      if (!htmlBg && !bodyBg) {
         bgSamples.push({ rgb: [255, 255, 255], weight: 1440 * 900 });
       }
 
@@ -841,15 +976,22 @@ async function analyzeWebPage(rawUrl) {
         const cs = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         const area = Math.max(1, rect.width * rect.height);
-        const bg = parseCssColor(cs.backgroundColor);
-        if (bg && area > 0) bgSamples.push({ rgb: bg, weight: Math.min(area, 1440 * 900) });
+        const backdropRgb = resolveBackdropRgb(el);
+        const bgRgba = parseCssColor(cs.backgroundColor);
+        const effectiveBgRgb = bgRgba ? compositeOver(bgRgba, backdropRgb) : backdropRgb;
+        if (bgRgba && area > 0) {
+          bgSamples.push({ rgb: effectiveBgRgb, weight: Math.min(area, 1440 * 900) });
+        }
 
         const hasDirectText = Array.from(el.childNodes).some(
           (n) => n.nodeType === 3 && n.textContent && n.textContent.trim().length > 0,
         );
-        const fg = parseCssColor(cs.color);
-        if (fg && hasDirectText && rect.width > 0 && rect.height > 0) {
-          fgSamples.push({ rgb: fg, weight: Math.min(area, 20000) });
+        const fgRgba = parseCssColor(cs.color);
+        if (fgRgba && hasDirectText && rect.width > 0 && rect.height > 0) {
+          fgSamples.push({
+            rgb: compositeOver(fgRgba, effectiveBgRgb),
+            weight: Math.min(area, 20000),
+          });
         }
 
         if (cs.fontFamily) fontFamilies.add(cs.fontFamily);
