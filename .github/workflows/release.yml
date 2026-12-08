@@ -28,11 +28,17 @@ jobs:
 
       - name: Verify tag matches plugin.json version
         id: tag
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
+          TAG_VER="${TAG_NAME#v}"
+          if [[ ! "$TAG_VER" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: git tag '${TAG_NAME}' is not valid SemVer (vX.Y.Z)." >&2
+            exit 1
+          fi
           MANIFEST_VER="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("plugin.json","utf8")).version)')"
           if [ "$TAG_VER" != "$MANIFEST_VER" ]; then
-            echo "Error: git tag '${GITHUB_REF_NAME}' (${TAG_VER}) does not match plugin.json#version (${MANIFEST_VER})." >&2
+            echo "Error: git tag '${TAG_NAME}' (${TAG_VER}) does not match plugin.json#version (${MANIFEST_VER})." >&2
             exit 1
           fi
           echo "tag_ver=${TAG_VER}" >> "$GITHUB_OUTPUT"
@@ -66,14 +72,17 @@ jobs:
         run: betterleaks git --redact --no-banner
 
       - name: Build and validate release archive
+        env:
+          TAG_VER: ${{ steps.tag.outputs.tag_ver }}
         run: |
-          TAG_VER="${{ steps.tag.outputs.tag_ver }}"
           ARCHIVE="dist/pro-designer-${TAG_VER}.zip"
           node scripts/build-dist.ts --root . --out "$ARCHIVE"
           node scripts/validate-plugin.ts --root . --dist-check --dist "$ARCHIVE"
           (cd dist && sha256sum "pro-designer-${TAG_VER}.zip" > "pro-designer-${TAG_VER}.zip.sha256")
 
       - name: Extract CHANGELOG release notes
+        env:
+          TAG_VER: ${{ steps.tag.outputs.tag_ver }}
         run: |
           node -e '
             const fs = require("node:fs");
@@ -90,8 +99,6 @@ jobs:
             fs.mkdirSync("dist", { recursive: true });
             fs.writeFileSync("dist/release-notes.md", notes ? `${notes}\n` : "");
           '
-        env:
-          TAG_VER: ${{ steps.tag.outputs.tag_ver }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -116,16 +123,18 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
           TAG_VER: ${{ needs.verify-and-build.outputs.tag_ver }}
         run: |
           ARCHIVE="dist/pro-designer-${TAG_VER}.zip"
           CHECKSUM="dist/pro-designer-${TAG_VER}.zip.sha256"
           if [ -s dist/release-notes.md ]; then
-            gh release create "${GITHUB_REF_NAME}" "$ARCHIVE" "$CHECKSUM" \
-              --title "pro-designer ${GITHUB_REF_NAME}" \
+            gh release create "${TAG_NAME}" "$ARCHIVE" "$CHECKSUM" \
+              --title "pro-designer ${TAG_NAME}" \
               --notes-file dist/release-notes.md
           else
-            gh release create "${GITHUB_REF_NAME}" "$ARCHIVE" "$CHECKSUM" \
-              --title "pro-designer ${GITHUB_REF_NAME}" \
+            gh release create "${TAG_NAME}" "$ARCHIVE" "$CHECKSUM" \
+              --title "pro-designer ${TAG_NAME}" \
               --generate-notes
           fi
