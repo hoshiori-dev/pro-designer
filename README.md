@@ -85,20 +85,21 @@ Pro Designer separates **aesthetic exploration**, **reusable theme packaging**, 
 
 ```mermaid
 flowchart LR
+    RD["pds-design-distiller<br/>(Optional: Learn from Poster/Web)"] -.->|thesis & seed + twist| EX
     CB["pds-case-builder<br/>(Optional Custom Suites)"] -.->|case benchmarks| EX
     EX["1. pds-theme-explorer<br/>(Explore & Tune)"] --> CP["2. pds-theme-compiler<br/>(Package Theme Skill)"]
     CP --> VP["3. pds-visual-prototyper<br/>(Isolated UI Prototypes)"]
     VP --> HO["4. pds-handoff<br/>(Visual & Token Spec)"]
 
-    CR["Craft Skills<br/>typography-mechanics<br/>oklch-color-ops<br/>accessibility-audit"] -.->|on-demand checks| EX
+    CR["Craft Skills<br/>typography-mechanics · oklch-color-ops<br/>accessibility-audit · design-md"] -.->|on-demand checks| EX
     CR -.->|on-demand checks| VP
     CR -.->|on-demand checks| HO
 ```
 
 | Stage | Purpose | What Happens | Primary Output |
 | :--- | :--- | :--- | :--- |
-| **1. Explore** | Settle on colors, mood, and cross-medium feel | Creates/imports a moodboard, extracts semantic roles, opens an interactive serverless palette studio, and probes Web, poster, motion, and 3D test cases. | Approved palette workspace, interactive studio, and converged test cases |
-| **2. Compile** | Turn decisions into a reusable asset | Distills the converged exploration into a portable, standalone Theme Skill with semantic tokens, tonal scales, typography guidance, and a 16:9 spec card. | Standalone Theme Skill package ready to mount in any project |
+| **1. Explore** | Settle on colors, mood, and cross-medium feel | Starts from scratch with a moodboard or seeds from `pds-design-distiller` references + your twist, tunes in the palette studio, and probes Web, poster, motion, and 3D test cases. | Approved palette workspace, interactive studio, and converged test cases |
+| **2. Compile** | Turn decisions into a reusable asset | Distills the converged exploration into a portable Theme Skill anchored by a compliant Google Labs `DESIGN.md`, slim router `SKILL.md`, tokens, and a 16:9 spec card. | Standalone Theme Skill package ready to mount in any project |
 | **3. Prototype** | Verify the theme on real UI screens | Inspects your app's real styling stack and builds isolated, zero-business-logic visual prototypes using static mock data. | Interactive multi-viewport visual prototypes in the workspace |
 | **4. Handoff** | Deliver clear specs without code bloat | Captures desktop/mobile screenshots and produces a structured handoff document mapping layout, tokens, motion, and edge cases. | Verified visual snapshots and concise `HANDOFF.md` specification |
 
@@ -113,9 +114,10 @@ User-facing workflow skills guide each stage of the design-engineering lifecycle
 
 | Skill | When to Use | Outcome |
 | :--- | :--- | :--- |
-| **`pds-theme-explorer`** | Starting a visual direction, tuning moodboards/colors, or stress-testing themes across media | Moodboard exploration, interactive Oklch studio, and converged multi-medium probe cases |
+| **`pds-design-distiller`** | Learning from an existing graphic poster, screenshot, or website and blending in your own direction | Distilled philosophy thesis, measured palette/layout telemetry, and a derivative theme seed ready for tuning (never pixel-cloning) |
+| **`pds-theme-explorer`** | Starting a visual direction from scratch, tuning moodboards/colors, or stress-testing themes across media | Moodboard exploration, interactive Oklch studio, and converged multi-medium probe cases |
 | **`pds-case-builder`** | Adding custom visual benchmarks tailored to your brand or product medium | Reusable project-local Case Suite Skills covering Web, print poster, motion, or 3D |
-| **`pds-theme-compiler`** | Packaging an approved exploration into a clean, reusable theme artifact | Standalone Theme Skill with tokens, design rules, and a 16:9 visual palette card |
+| **`pds-theme-compiler`** | Packaging an approved exploration into a clean, reusable theme artifact | Standalone Theme Skill with Google Labs `DESIGN.md`, tokens, design rules, and a 16:9 visual palette card |
 | **`pds-visual-prototyper`** | Previewing real pages/components in a target repo without altering app logic | Framework-matched visual prototypes rendered with mounted theme tokens |
 | **`pds-handoff`** | Freezing an approved prototype for production implementation | Multi-viewport screenshots and a structured, verified `HANDOFF.md` spec |
 
@@ -128,6 +130,7 @@ Functional craft skills execute **objective design-engineering calculations and 
 | **`typography-mechanics`** | Choosing open-source fonts by constraints, aligning CJK/Latin metrics, or checking legibility | Filter fonts by script/features/weights, compute fluid `clamp()` scales and `@font-face` fallbacks, generate interactive specimen comparisons, and verify font loading |
 | **`oklch-color-ops`** | Solving contrast targets mathematically or auditing existing CSS colors | Hue-locked APCA/WCAG lightness solving, tonal ramp & semantic token derivation, uniform-lightness data-viz palettes, and perceptual CSS color clustering |
 | **`accessibility-audit`** | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, color-blindness confusion checks, photosensitive flash checks, and live DOM inspection for targets, focus visibility, and text sizing |
+| **`design-md`** | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` documents, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
 
 ### Bundled MCP Server
 
@@ -151,7 +154,7 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 **Installing on Recommended Clients:**
 
 1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.1.0.zip`) using your host's plugin manager.
-2. Once installed, all 5 `pds-*` workflow skills, 3 craft skills, and the optional `openrouter-image` MCP server are discovered automatically.
+2. Once installed, all 6 `pds-*` workflow skills, 4 craft skills, and the optional `openrouter-image` MCP server are discovered automatically.
 3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
 
 ### Claude Code (Not Currently Recommended)
@@ -190,9 +193,11 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
 
 | Goal | Example Prompt |
 | :--- | :--- |
-| **Explore a new aesthetic** | *"Use `pds-theme-explorer` to create an editorial warm-paper and vermilion theme, generate a moodboard, and open the palette studio."* |
+| **Distill an existing reference into a new theme** | *"Study this Swiss exhibition poster (or `https://example.com`) using `pds-design-distiller`, keep its whitespace and ink-weight discipline, shift the accent toward teal on dark charcoal, and open the theme studio."* |
+| **Explore a new aesthetic from scratch** | *"Use `pds-theme-explorer` to create an editorial warm-paper and vermilion theme, generate a moodboard, and open the palette studio."* |
 | **Build custom test cases** | *"Use `pds-case-builder` to create a custom Case Suite targeting dark fintech dashboards and crisp editorial posters."* |
-| **Package a Theme Skill** | *"The studio palette looks great &mdash; run `pds-theme-compiler` to compile it into a reusable Theme Skill for our apps."* |
+| **Package a Theme Skill** | *"The studio palette looks great &mdash; run `pds-theme-compiler` to compile it into a reusable Theme Skill with a compliant `DESIGN.md`."* |
+| **Lint or export a `DESIGN.md`** | *"Use `design-md` to validate our `DESIGN.md` tokens/sections and export a Tailwind `@theme` CSS file."* |
 | **Prototype a screen** | *"Use `pds-visual-prototyper` with my mounted theme to build an isolated visual prototype of our pricing & settings views."* |
 | **Generate an engineering handoff** | *"The desktop and mobile prototypes are approved. Run `pds-handoff` to capture snapshots and write `HANDOFF.md`."* |
 | **Audit existing colors or UI** | *"Check contrast, Protanopia/Deuteranopia safety, and 24px touch targets on `http://localhost:3000` using `accessibility-audit`."* |

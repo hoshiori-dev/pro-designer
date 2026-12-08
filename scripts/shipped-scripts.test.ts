@@ -23,6 +23,8 @@ const SHIPPED_SCRIPTS = [
   "skills/typography-mechanics/scripts/type-engine.mjs",
   "skills/oklch-color-ops/scripts/color-ops.mjs",
   "skills/accessibility-audit/scripts/a11y-audit.mjs",
+  "skills/design-md/scripts/design-md.mjs",
+  "skills/pds-design-distiller/scripts/distill-reference.mjs",
 ];
 
 const tempDirs: string[] = [];
@@ -169,6 +171,25 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
     assert.ok(existsSync(path.join(themeDir, "DESIGN.md")));
     assert.ok(existsSync(path.join(themeDir, "visuals", "moodboard.png")));
 
+    const designMdText = readFileSync(path.join(themeDir, "DESIGN.md"), "utf8");
+    assert.ok(designMdText.includes("Area Weight"));
+    assert.ok(designMdText.includes("APCA Lc"));
+    assert.ok(designMdText.includes("chromaPeakL"));
+    const lintCompiled = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/design-md/scripts/design-md.mjs",
+          "lint",
+          "--file",
+          path.join(themeDir, "DESIGN.md"),
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; summary: { errors: number } };
+    assert.equal(lintCompiled.ok, true);
+    assert.equal(lintCompiled.summary.errors, 0);
+
     // Render card --emit-html
     const cardHtmlPath = path.join(tmp, "card.html");
     const cardRes = JSON.parse(
@@ -202,6 +223,24 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
     assert.equal(verifyOk.ok, true);
 
     writeFileSync(path.join(themeDir, "leaked.tsx"), "export const Bad = () => <div />;");
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--verify-only",
+            "--dir",
+            themeDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    rmSync(path.join(themeDir, "leaked.tsx"));
+    mkdirSync(path.join(themeDir, "_references"), { recursive: true });
+    copyFileSync("assets/icon.png", path.join(themeDir, "_references", "raw.png"));
     assert.throws(
       () =>
         execFileSync(
@@ -470,5 +509,154 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
+  });
+
+  it("runs design-md scaffold, lint, diff, and export cleanly", () => {
+    const tmp = makeTempDir("pds-designmd-");
+    const doc1 = path.join(tmp, "DESIGN.md");
+    const doc2 = path.join(tmp, "DESIGN-v2.md");
+
+    execFileSync("node", [
+      "skills/design-md/scripts/design-md.mjs",
+      "scaffold",
+      "--name",
+      "Swiss Craft",
+      "--out",
+      doc1,
+    ]);
+    const lint1 = JSON.parse(
+      execFileSync("node", ["skills/design-md/scripts/design-md.mjs", "lint", "--file", doc1], {
+        encoding: "utf8",
+      }),
+    ) as { ok: boolean; summary: { errors: number } };
+    assert.equal(lint1.ok, true);
+    assert.equal(lint1.summary.errors, 0);
+
+    const updated = readFileSync(doc1, "utf8").replace(
+      'ink: "#14161D"',
+      'ink: "#14161D"\n  accent: "{colors.primary}"',
+    );
+    writeFileSync(doc2, updated);
+    const diffRes = JSON.parse(
+      execFileSync(
+        "node",
+        ["skills/design-md/scripts/design-md.mjs", "diff", "--before", doc1, "--after", doc2],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; regression: boolean; tokens: { colors: { added: string[] } } };
+    assert.equal(diffRes.ok, true);
+    assert.equal(diffRes.regression, false);
+    assert.deepEqual(diffRes.tokens.colors.added, ["accent"]);
+
+    for (const fmt of ["dtcg", "css-tailwind", "json-tailwind", "css-vars"]) {
+      const expRes = JSON.parse(
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "export", "--file", doc2, "--format", fmt],
+          { encoding: "utf8" },
+        ),
+      ) as { ok: boolean; content: string };
+      assert.equal(expRes.ok, true);
+      assert.ok(expRes.content.length > 20);
+    }
+
+    const badDoc = path.join(tmp, "BAD.md");
+    writeFileSync(
+      badDoc,
+      [
+        "---",
+        "name: Broken",
+        "colors:",
+        '  primary-light: "#eee"',
+        "  primary:",
+        '    light: "#fff"',
+        '  accent: "{colors.does-not-exist}"',
+        "---",
+        "",
+        "## Colors",
+        "## Overview",
+      ].join("\n"),
+    );
+    assert.throws(
+      () =>
+        execFileSync("node", ["skills/design-md/scripts/design-md.mjs", "lint", "--file", badDoc], {
+          stdio: "pipe",
+        }),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+  });
+
+  it("runs pds-design-distiller image telemetry (single and multi-ref) and seed-workspace", () => {
+    const tmp = makeTempDir("pds-distill-");
+    const wsDir = path.join(tmp, ".pro-designer", "workspace");
+    const refImg = path.join(tmp, "poster.png");
+    copyFileSync("assets/icon.png", refImg);
+    const telemetryPath = path.join(tmp, "telemetry.json");
+
+    const imgRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/pds-design-distiller/scripts/distill-reference.mjs",
+          "image",
+          "--input",
+          `${refImg},${refImg}`,
+          "--out",
+          telemetryPath,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; count: number };
+    assert.equal(imgRes.ok, true);
+    assert.equal(imgRes.count, 2);
+
+    const telemetry = JSON.parse(readFileSync(telemetryPath, "utf8")) as {
+      mode: string;
+      references: unknown[];
+    };
+    assert.equal(telemetry.mode, "multi-reference");
+    assert.equal(telemetry.references.length, 2);
+
+    const seedRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/pds-design-distiller/scripts/distill-reference.mjs",
+          "seed-workspace",
+          "--telemetry",
+          telemetryPath,
+          "--workspace",
+          wsDir,
+          "--hue-shift",
+          "35",
+          "--flip-polarity",
+          "--polarity",
+          "dual",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; palettePath: string; referencesDir: string; polarity: string };
+    assert.equal(seedRes.ok, true);
+    assert.equal(seedRes.polarity, "dual");
+    assert.ok(existsSync(seedRes.referencesDir));
+
+    const valRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+          "validate",
+          "--palette",
+          seedRes.palettePath,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean };
+    assert.equal(valRes.ok, true);
+    const seededPal = JSON.parse(readFileSync(seedRes.palettePath, "utf8")) as {
+      contrastAudit: { inkOnSurface: { apcaLc: number } };
+    };
+    assert.ok(seededPal.contrastAudit.inkOnSurface.apcaLc >= 60);
   });
 });
