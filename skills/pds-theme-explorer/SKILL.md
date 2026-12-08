@@ -15,9 +15,9 @@ Explore aesthetics iteratively inside `.pro-designer/workspace/` as a mutable li
 
 1. Capture the designer's qualitative direction (tone, medium mix, breathing room, contrast feel).
 2. Generate or source `.pro-designer/workspace/moodboard.png` using this channel priority:
-   - **First choice:** host Coding Agent's native image generation tool.
-   - **Fallback:** bundled `openrouter-image` MCP (`generate_image`) when no native tool is available.
-   - **Optional external MCP:** Google Stitch or Claude Design MCP only when mounted and requested by the designer for canvas inspiration or clean SVG accents. Never bypass Step 2's local Oklch engine with external MCP outputs.
+   - **First choice:** host Coding Agent's native image generation tool or any user-configured image generation MCP server.
+   - **Fallback (no image tool available):** craft a detailed moodboard prompt for the designer to generate externally and save to `.pro-designer/workspace/moodboard.png` (or pivot to `pds-design-distiller` from existing references).
+   - **Optional design MCP:** Google Stitch or Claude Design MCP only when mounted and requested by the designer for canvas inspiration or clean SVG accents. Never bypass Step 2's local Oklch engine with external MCP outputs.
 3. Review with the designer and refine until `.pro-designer/workspace/moodboard.png` is approved.
 
 Done when: `.pro-designer/workspace/moodboard.png` exists and is approved by the designer.

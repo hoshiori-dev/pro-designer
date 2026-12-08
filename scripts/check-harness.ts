@@ -13,7 +13,6 @@ const REQUIRED_PATHS = [
   "tsconfig.json",
   "package.json",
   "plugin.json",
-  "mcp.json",
   ".pre-commit-config.yaml",
   ".github/workflows/checks.yml",
   ".github/PULL_REQUEST_TEMPLATE.md",

@@ -132,12 +132,6 @@ flowchart LR
 | **`accessibility-audit`** | 需要客观核查可读性、色盲安全性、闪烁风险或真实 DOM 合规 | 输出 APCA/WCAG 矩阵、模拟四类色觉障碍混淆风险、检测光敏闪烁，并对本地页面执行触控目标尺寸与焦点可见性巡检 |
 | **`design-md`** | 需要创建、校验、版本对比或导出规范 Google Labs `DESIGN.md` 文档 | 自动生成合规 `DESIGN.md` 骨架、离线校验 YAML/章节顺序/Token 与 `@` 引用、对比版本退化，并导出 W3C DTCG / Tailwind CSS / CSS 变量 |
 
-### 内置 MCP 服务
-
-| 服务 | 作用 | 何时启用 |
-| :--- | :--- | :--- |
-| **`openrouter-image`** | 通过 OpenRouter 提供 `generate_image` 工具 | 当宿主环境本身没有内置生图能力时，作为生成情绪板与视觉参考图的兜底通道（需配置 `OPENROUTER_API_KEY`） |
-
 ## 支持客户端与安装方式
 
 ### 推荐客户端（优先支持）
@@ -146,7 +140,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 
 | 客户端 | 支持状态 | 说明 |
 | :--- | :--- | :--- |
-| **Antigravity** | **优先推荐** | 原生支持插件清单、技能调度、stdio MCP 与浏览器实时视觉闭环 |
+| **Antigravity** | **优先推荐** | 原生支持插件清单、技能调度、原生生图与浏览器实时视觉闭环 |
 | **ChatGPT** | **优先推荐** | 完整支持便携式工作流/Craft 技能与图像审美闭环 |
 | **Codex** | **优先推荐** | 原生兼容技能体系与跨框架设计工程命令行/原型工作流 |
 | **Claude Code** | **暂不推荐** | 尚未完全兼容 Agent Plugins v1.0.0 规范，需手动安装（见下方折叠说明） |
@@ -154,7 +148,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 **在推荐客户端中安装：**
 
 1. 直接通过插件管理器的仓库地址（`https://github.com/hoshiori-dev/pro-designer`）或发行包归档（`pro-designer-0.1.0.zip`）导入安装。
-2. 安装完成后，宿主会自动加载全部 6 个 `pds-*` 工作流技能、4 个 Craft 技能与可选的 `openrouter-image` MCP 服务。
+2. 安装完成后，宿主会自动加载全部 6 个 `pds-*` 工作流技能与 4 个 Craft 技能。
 3. 使用自然语言描述设计任务，或直接点名某个 `pds-*` 技能即可开始。
 
 ### 关于 Claude Code（当前暂不推荐）
@@ -166,7 +160,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 <details>
 <summary>Claude Code 手动安装方法（高级用户 / 非官方兼容方案）</summary>
 
-如果你仍希望在 Claude Code 原生兼容规范之前手动体验，可以按以下步骤拆分挂载技能与可选 MCP：
+如果你仍希望在 Claude Code 原生兼容规范之前手动体验，可以按以下步骤安装技能：
 
 1. **克隆仓库到本地：**
    ```bash
@@ -178,14 +172,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
    mkdir -p ~/.claude/skills
    cp -R pro-designer/skills/* ~/.claude/skills/
    ```
-   > **注意：** 若执行过程中宿主未注入 `${PLUGIN_ROOT}` 环境变量，请尽量保持每个技能子目录的完整拷贝，使内置辅助工具与对应的 `SKILL.md` 处于同级目录结构下。
-
-3. **按需手动注册 `openrouter-image` MCP（仅当环境缺少原生生图能力时需要）：**
-   ```bash
-   claude mcp add openrouter-image \
-     -e OPENROUTER_API_KEY=your_api_key_here \
-     -- node /absolute/path/to/pro-designer/mcp/openrouter-image/server.mjs
-   ```
+   > **注意：** 若执行过程中宿主未注入 `${PLUGIN_ROOT}` 环境变量，请保持每个技能子目录的完整拷贝，使内置辅助工具与对应的 `SKILL.md` 处于同级目录结构下。如需在 Claude Code 中直接生图，可自行接入偏好的生图 MCP，或按提示词外部生图后保存为 `.pro-designer/workspace/moodboard.png`。
 
 </details>
 
@@ -207,9 +194,8 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 
 | 依赖 | 是否必需 | 用途说明 |
 | :--- | :--- | :--- |
-| **Node.js `>= 20`** *（或 Bun `>= 1.1`）* | 必需 | 运行插件内置的设计工程辅助工具与可选 MCP 服务 |
+| **Node.js `>= 20`** *（或 Bun `>= 1.1`）* | 必需 | 运行插件内置的设计工程辅助工具 |
 | **Playwright + Chromium** | 可选 | 用于 `pds-design-distiller` 实时网页采样与非 PNG 参考图解码，以及导出 16:9 `palette-spec.png` 色卡、多视口自动截图和真实 DOM 无障碍巡检 |
-| **`OPENROUTER_API_KEY`** | 可选 | 仅当宿主缺少原生生图工具、需要通过 `openrouter-image` 生成情绪板参考图时设置 |
 
 ## 开源协议
 

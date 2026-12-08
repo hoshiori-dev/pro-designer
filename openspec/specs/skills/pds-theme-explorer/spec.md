@@ -8,12 +8,12 @@ Orchestrates steps 1–3 of the Pro Designer workflow inside `.pro-designer/work
 
 ### Requirement: Image Generation Channel Priority
 
-`pds-theme-explorer` SHALL prefer the host Coding Agent's native image generation tool first, fall back to the bundled `openrouter-image` MCP server when no native tool exists, and optionally read from Google Stitch or Claude Design MCP only when explicitly requested for moodboards or SVG/vector accents.
+`pds-theme-explorer` SHALL prefer the host Coding Agent's native image generation tool or any user-mounted image generation MCP first, provide a tailored prompt for the designer to supply `.pro-designer/workspace/moodboard.png` (or enter via `pds-design-distiller`) when no image tool exists, and optionally read from Google Stitch or Claude Design MCP only when explicitly requested for moodboards or SVG/vector accents.
 
 #### Scenario: Fallback when host has no native image generator
 
-- **WHEN** the host environment has no native image generation tool
-- **THEN** `pds-theme-explorer` invokes `openrouter-image` `generate_image` and saves `.pro-designer/workspace/moodboard.png`
+- **WHEN** the host environment has no native image generation tool or user-configured image MCP
+- **THEN** `pds-theme-explorer` outputs a ready-to-run moodboard prompt so the designer supplies `.pro-designer/workspace/moodboard.png` without binding to any bundled third-party API
 
 ### Requirement: Oklch Single-Polarity Baseline and Serverless Studio
 
