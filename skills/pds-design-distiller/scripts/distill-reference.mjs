@@ -1,0 +1,905 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { inflateSync } from "node:zlib";
+
+const HELP_TEXT = `Usage:
+  node distill-reference.mjs image --input <img1>[,<img2>...] [--out <telemetry.json>]
+  node distill-reference.mjs web --url <local-or-public-url> [--out <telemetry.json>]
+  node distill-reference.mjs seed-workspace --telemetry <telemetry.json> --workspace <dir> [--primary-index 0] [--hue-shift <deg>] [--flip-polarity] [--polarity single|dual]
+
+Extract measured Oklch, typographic, and spatial telemetry from existing graphic images or web pages,
+and seed a clean .pro-designer/workspace/palette.json for derivative theme exploration.
+
+Example:
+  node distill-reference.mjs image --input .pro-designer/workspace/_references/poster.png --out .pro-designer/workspace/telemetry.json
+`;
+
+// ---------- Color Math (sRGB <-> Linear <-> Oklab <-> Oklch, APCA-W3, WCAG) ----------
+
+function round(n, digits = 4) {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function clamp(n, lo, hi) {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function srgbToLin(c) {
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function linToSrgb(c) {
+  const v = clamp(c, 0, 1);
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+}
+
+function linToOklab([r, g, b]) {
+  const l = Math.cbrt(Math.max(0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b));
+  const m = Math.cbrt(Math.max(0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b));
+  const s = Math.cbrt(Math.max(0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b));
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+function oklabToLin(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+
+function oklabToOklch([L, a, b]) {
+  const c = Math.hypot(a, b);
+  let h = (Math.atan2(b, a) * 180) / Math.PI;
+  if (h < 0) h += 360;
+  return { l: L, c, h };
+}
+
+function oklchToLinear({ l, c, h }) {
+  const rad = (h * Math.PI) / 180;
+  const raw = oklabToLin(l, c * Math.cos(rad), c * Math.sin(rad));
+  const clipped = raw.some((v) => v < -1e-4 || v > 1 + 1e-4);
+  return { linearRgb: raw.map((v) => clamp(v, 0, 1)), clipped };
+}
+
+function linearToHex([r, g, b]) {
+  const toByte = (v) =>
+    Math.round(clamp(linToSrgb(v), 0, 1) * 255)
+      .toString(16)
+      .padStart(2, "0")
+      .toUpperCase();
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
+function relLum([r, g, b]) {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function wcagRatio(lin1, lin2) {
+  const l1 = relLum(lin1);
+  const l2 = relLum(lin2);
+  return round((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), 2);
+}
+
+function apcaLc(textLin, bgLin) {
+  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
+  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
+  const yt = soft(txtY);
+  const yb = soft(bgY);
+  if (Math.abs(yb - yt) < 0.0005) return 0;
+  if (yb > yt) {
+    const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
+    return s < 0.1 ? 0 : round(Math.abs((s - 0.027) * 100), 1);
+  }
+  const s = (yb ** 0.65 - yt ** 0.62) * 1.14;
+  return s > -0.1 ? 0 : round(Math.abs((s + 0.027) * 100), 1);
+}
+
+function buildRole(weight, oklch, anchor = null) {
+  const norm = {
+    l: round(clamp(oklch.l, 0.02, 0.99), 3),
+    c: round(clamp(oklch.c, 0, 0.37), 4),
+    h: round(((oklch.h % 360) + 360) % 360, 1),
+  };
+  const { linearRgb, clipped } = oklchToLinear(norm);
+  const res = {
+    weight: round(weight, 3),
+    oklch: norm,
+    srgbHex: linearToHex(linearRgb),
+    linearRgb: linearRgb.map((v) => round(v, 4)),
+    srgbClipped: clipped,
+  };
+  if (anchor) res.anchor = { x: round(anchor.x, 3), y: round(anchor.y, 3) };
+  return res;
+}
+
+function buildContrastAudit(roles) {
+  return {
+    inkOnCanvas: {
+      apcaLc: apcaLc(roles.ink.linearRgb, roles.canvas.linearRgb),
+      wcagRatio: wcagRatio(roles.ink.linearRgb, roles.canvas.linearRgb),
+    },
+    inkOnSurface: {
+      apcaLc: apcaLc(roles.ink.linearRgb, roles.surface.linearRgb),
+      wcagRatio: wcagRatio(roles.ink.linearRgb, roles.surface.linearRgb),
+    },
+    accentOnCanvas: {
+      apcaLc: apcaLc(roles.primaryAccent.linearRgb, roles.canvas.linearRgb),
+      wcagRatio: wcagRatio(roles.primaryAccent.linearRgb, roles.canvas.linearRgb),
+    },
+  };
+}
+
+// ---------- Portable Playwright Loader & PNG Decoder ----------
+
+async function loadPlaywright() {
+  const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const tryReq = async (base) => {
+    try {
+      const req = createRequire(base);
+      try {
+        const m = unwrap(req("playwright"));
+        if (m) return m;
+      } catch {}
+      const m = unwrap(await import(pathToFileURL(req.resolve("playwright")).href));
+      if (m) return m;
+    } catch {}
+    return null;
+  };
+  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+  if (cwdHit) return cwdHit;
+  for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
+    const hit = await tryReq(path.join(dir, "_"));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePngPixels(filePath) {
+  const buffer = readFileSync(filePath);
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (buffer.length < 8 || sig.some((b, idx) => buffer[idx] !== b)) {
+    throw new Error(`Not a valid PNG signature: ${filePath}`);
+  }
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let palette = null;
+  const idatChunks = [];
+  while (offset + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    offset += 12 + length;
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8] ?? 0;
+      colorType = data[9] ?? 0;
+      if ((data[12] ?? 0) !== 0) throw new Error("Interlaced PNGs are not supported.");
+    } else if (type === "PLTE") palette = data;
+    else if (type === "IDAT") idatChunks.push(data);
+    else if (type === "IEND") break;
+  }
+  if (bitDepth !== 8) throw new Error(`Unsupported PNG bit depth ${bitDepth}; expected 8-bit.`);
+  const bpp = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType];
+  if (!bpp) throw new Error(`Unsupported PNG color type ${colorType}.`);
+
+  const raw = inflateSync(Buffer.concat(idatChunks));
+  const stride = width * bpp;
+  const pixels = new Uint8Array(width * height * 3);
+  const prevRow = new Uint8Array(stride);
+  const currRow = new Uint8Array(stride);
+
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const start = y * (stride + 1) + 1;
+    for (let i = 0; i < stride; i++) {
+      const xVal = raw[start + i];
+      const a = i >= bpp ? currRow[i - bpp] : 0;
+      const b = prevRow[i];
+      const c = i >= bpp ? prevRow[i - bpp] : 0;
+      let rec = xVal;
+      if (filter === 1) rec = (xVal + a) & 0xff;
+      else if (filter === 2) rec = (xVal + b) & 0xff;
+      else if (filter === 3) rec = (xVal + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) rec = (xVal + paethPredictor(a, b, c)) & 0xff;
+      currRow[i] = rec;
+    }
+    for (let x = 0; x < width; x++) {
+      const outOff = (y * width + x) * 3;
+      const srcOff = x * bpp;
+      if (colorType === 0 || colorType === 4) {
+        pixels[outOff] = currRow[srcOff];
+        pixels[outOff + 1] = currRow[srcOff];
+        pixels[outOff + 2] = currRow[srcOff];
+      } else if (colorType === 3) {
+        const idx = currRow[srcOff] * 3;
+        pixels[outOff] = palette[idx];
+        pixels[outOff + 1] = palette[idx + 1];
+        pixels[outOff + 2] = palette[idx + 2];
+      } else {
+        pixels[outOff] = currRow[srcOff];
+        pixels[outOff + 1] = currRow[srcOff + 1];
+        pixels[outOff + 2] = currRow[srcOff + 2];
+      }
+    }
+    prevRow.set(currRow);
+  }
+  return { width, height, pixels };
+}
+
+async function decodeImagePixels(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return decodePngPixels(filePath);
+  const playwright = await loadPlaywright();
+  if (!playwright) {
+    throw new Error(
+      `Cannot decode non-PNG image '${filePath}' without Playwright Chromium. Convert to 8-bit PNG or install playwright.`,
+    );
+  }
+  const mime = ext === ".webp" ? "image/webp" : "image/jpeg";
+  const uri = `data:${mime};base64,${readFileSync(filePath).toString("base64")}`;
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(async (dataUri) => {
+      const img = new Image();
+      img.src = dataUri;
+      await img.decode();
+      const scale = Math.min(1, 240 / Math.max(img.width, img.height));
+      const w = Math.max(8, Math.round(img.width * scale));
+      const h = Math.max(8, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const rgb = [];
+      for (let i = 0; i < data.length; i += 4) rgb.push(data[i], data[i + 1], data[i + 2]);
+      return { width: img.width, height: img.height, sampleWidth: w, sampleHeight: h, pixels: rgb };
+    }, uri);
+  } finally {
+    await browser.close();
+  }
+}
+
+function summarizeColorSamples(samples) {
+  // samples: Array<{ lab: [L,a,b], lch: {l,c,h}, lin: [r,g,b], weight: number, x: number, y: number }>
+  const clusters = [];
+  const totalW = samples.reduce((s, p) => s + p.weight, 0) || 1;
+  for (const s of samples) {
+    let best = null;
+    let bestD = Infinity;
+    for (const c of clusters) {
+      const d = Math.hypot(s.lab[0] - c.lab[0], s.lab[1] - c.lab[1], s.lab[2] - c.lab[2]);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best && bestD < 0.11) {
+      const wNew = best.w + s.weight;
+      best.lab = [
+        (best.lab[0] * best.w + s.lab[0] * s.weight) / wNew,
+        (best.lab[1] * best.w + s.lab[1] * s.weight) / wNew,
+        (best.lab[2] * best.w + s.lab[2] * s.weight) / wNew,
+      ];
+      best.w = wNew;
+    } else if (clusters.length < 18) {
+      clusters.push({ lab: [...s.lab], w: s.weight, x: s.x, y: s.y });
+    } else if (best) {
+      best.w += s.weight;
+    }
+  }
+  const enriched = clusters
+    .map((c) => ({
+      lch: oklabToOklch(c.lab),
+      lab: c.lab,
+      areaRatio: c.w / totalW,
+      x: c.x,
+      y: c.y,
+    }))
+    .sort((a, b) => b.areaRatio - a.areaRatio);
+
+  const canvasItem = enriched[0] ?? { lch: { l: 0.96, c: 0.01, h: 90 }, x: 0.1, y: 0.1 };
+  const isLightCanvas = canvasItem.lch.l >= 0.55;
+
+  const inkCandidates = [...enriched].sort((a, b) =>
+    isLightCanvas ? a.lch.l - b.lch.l : b.lch.l - a.lch.l,
+  );
+  let inkItem = inkCandidates[0] ?? {
+    lch: { l: isLightCanvas ? 0.2 : 0.94, c: 0.015, h: 250 },
+    x: 0.5,
+    y: 0.5,
+  };
+  if (Math.abs(inkItem.lch.l - canvasItem.lch.l) < 0.4) {
+    inkItem = {
+      lch: { l: isLightCanvas ? 0.2 : 0.94, c: 0.015, h: canvasItem.lch.h },
+      x: 0.5,
+      y: 0.5,
+    };
+  }
+
+  const surfaceItem = enriched.find(
+    (x) =>
+      x !== canvasItem &&
+      x !== inkItem &&
+      x.lch.c < 0.09 &&
+      Math.abs(x.lch.l - canvasItem.lch.l) >= 0.03 &&
+      (isLightCanvas ? x.lch.l >= 0.72 : x.lch.l <= 0.36),
+  ) ?? {
+    lch: {
+      l: isLightCanvas
+        ? Math.max(0.84, canvasItem.lch.l - 0.05)
+        : Math.min(0.32, canvasItem.lch.l + 0.06),
+      c: canvasItem.lch.c,
+      h: canvasItem.lch.h,
+    },
+    x: 0.25,
+    y: 0.25,
+  };
+
+  const byChroma = enriched
+    .filter((x) => x !== canvasItem && x !== inkItem)
+    .sort((a, b) => b.lch.c - a.lch.c);
+  const accentItem = byChroma[0] ?? { lch: { l: 0.62, c: 0.16, h: 28 }, x: 0.7, y: 0.4 };
+  const highlightItem = byChroma[1] ?? {
+    lch: {
+      l: accentItem.lch.l,
+      c: Math.max(0.05, accentItem.lch.c * 0.6),
+      h: (accentItem.lch.h + 140) % 360,
+    },
+    x: 0.8,
+    y: 0.6,
+  };
+
+  const roles = {
+    canvas: buildRole(0.6, canvasItem.lch, { x: canvasItem.x, y: canvasItem.y }),
+    surface: buildRole(0.2, surfaceItem.lch, { x: surfaceItem.x, y: surfaceItem.y }),
+    ink: buildRole(0.1, inkItem.lch, { x: inkItem.x, y: inkItem.y }),
+    primaryAccent: buildRole(0.07, accentItem.lch, { x: accentItem.x, y: accentItem.y }),
+    secondaryHighlight: buildRole(0.03, highlightItem.lch, {
+      x: highlightItem.x,
+      y: highlightItem.y,
+    }),
+  };
+
+  const chromas = samples.map((s) => s.lch.c).sort((a, b) => a - b);
+  return {
+    polarity: isLightCanvas ? "light" : "dark",
+    medianChroma: round(chromas[Math.floor(chromas.length * 0.5)] ?? 0, 4),
+    p90Chroma: round(chromas[Math.floor(chromas.length * 0.9)] ?? 0, 4),
+    roles,
+    contrastAudit: buildContrastAudit(roles),
+  };
+}
+
+async function analyzeImageFile(filePath) {
+  const decoded = await decodeImagePixels(filePath);
+  const sw = decoded.sampleWidth ?? decoded.width;
+  const sh = decoded.sampleHeight ?? decoded.height;
+  const px = decoded.pixels;
+  const stepX = Math.max(1, Math.floor(sw / 48));
+  const stepY = Math.max(1, Math.floor(sh / 48));
+
+  const samples = [];
+  let borderSum = 0;
+  let borderCount = 0;
+  for (let y = 0; y < sh; y += stepY) {
+    for (let x = 0; x < sw; x += stepX) {
+      const off = (y * sw + x) * 3;
+      const lin = [
+        srgbToLin(px[off] / 255),
+        srgbToLin(px[off + 1] / 255),
+        srgbToLin(px[off + 2] / 255),
+      ];
+      const lab = linToOklab(lin);
+      const lch = oklabToOklch(lab);
+      samples.push({ lab, lch, lin, weight: 1, x: x / sw, y: y / sh });
+      if (x / sw < 0.08 || x / sw > 0.92 || y / sh < 0.08 || y / sh > 0.92) {
+        borderSum += lch.l;
+        borderCount++;
+      }
+    }
+  }
+
+  const colorStats = summarizeColorSamples(samples);
+  const borderMeanL = borderCount ? borderSum / borderCount : 0.5;
+  const matchingBorder = samples.filter((s) => Math.abs(s.lch.l - borderMeanL) < 0.08).length;
+
+  return {
+    kind: "image",
+    source: path.resolve(filePath),
+    dimensions: {
+      width: decoded.width,
+      height: decoded.height,
+      aspectRatio: round(decoded.width / decoded.height, 3),
+    },
+    negativeSpaceRatio: round(matchingBorder / (samples.length || 1), 3),
+    ...colorStats,
+  };
+}
+
+async function analyzeWebPage(url) {
+  const playwright = await loadPlaywright();
+  if (!playwright) {
+    throw new Error(
+      "Playwright is not installed in this environment. Install playwright + Chromium to run live web reference telemetry, or supply a screenshot via 'image'.",
+    );
+  }
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(url, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
+
+    const antiBot = await page.evaluate(() => {
+      const title = document.title || "";
+      const text = (document.body?.textContent || "").slice(0, 500);
+      const hasCaptcha = Boolean(
+        document.querySelector(".cf-turnstile, .g-recaptcha, .h-captcha, [data-sitekey]"),
+      );
+      const blockedPhrase =
+        /just a moment|verify you are human|attention required|access denied/i.test(
+          `${title} ${text}`,
+        );
+      return hasCaptcha || blockedPhrase;
+    });
+    if (antiBot) {
+      throw new Error(
+        `Anti-bot or CAPTCHA gate detected at ${url}. Stop immediately and ask the user for a local screenshot or saved HTML/CSS snippet.`,
+      );
+    }
+
+    const domData = await page.evaluate(() => {
+      const parseCssRgb = (str) => {
+        const m = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,/\s]+([0-9.]+))?/.exec(
+          str || "",
+        );
+        if (!m) return null;
+        const alpha = m[4] === undefined ? 1 : Number(m[4]);
+        return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+      };
+      const bgSamples = [];
+      const fgSamples = [];
+      const fontFamilies = new Set();
+      const fontSizes = [];
+      const fontWeights = new Set();
+      const lineHeights = [];
+      const letterSpacings = [];
+      const radii = new Set();
+      const gaps = new Set();
+      let gridCount = 0;
+      let flexCount = 0;
+      let shadowCount = 0;
+      let borderCount = 0;
+
+      const els = [
+        document.documentElement,
+        document.body,
+        ...document.querySelectorAll("body *"),
+      ].slice(0, 600);
+      for (const el of els) {
+        if (!el) continue;
+        const cs = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        const area = Math.max(1, rect.width * rect.height);
+        const bg = parseCssRgb(cs.backgroundColor);
+        if (bg) bgSamples.push({ rgb: bg, weight: Math.min(area, 1440 * 900) });
+        const fg = parseCssRgb(cs.color);
+        if (fg && rect.width > 0 && rect.height > 0)
+          fgSamples.push({ rgb: fg, weight: Math.min(area, 20000) });
+
+        if (cs.fontFamily) fontFamilies.add(cs.fontFamily);
+        const fs = Number.parseFloat(cs.fontSize);
+        if (Number.isFinite(fs) && fs > 0) fontSizes.push(Math.round(fs * 10) / 10);
+        if (cs.fontWeight) fontWeights.add(cs.fontWeight);
+        const lh = Number.parseFloat(cs.lineHeight);
+        if (Number.isFinite(lh) && fs > 0) lineHeights.push(Math.round((lh / fs) * 100) / 100);
+        const ls = Number.parseFloat(cs.letterSpacing);
+        if (Number.isFinite(ls) && ls !== 0) letterSpacings.push(Math.round(ls * 100) / 100);
+
+        if (cs.display.includes("grid")) gridCount++;
+        if (cs.display.includes("flex")) flexCount++;
+        if (cs.gap && cs.gap !== "normal" && cs.gap !== "0px") gaps.add(cs.gap);
+        if (cs.borderRadius && cs.borderRadius !== "0px") radii.add(cs.borderRadius);
+        if (cs.boxShadow && cs.boxShadow !== "none") shadowCount++;
+        if (Number.parseFloat(cs.borderTopWidth) > 0) borderCount++;
+      }
+
+      let rootCssVarCount = 0;
+      for (const sheet of document.styleSheets) {
+        try {
+          for (const rule of sheet.cssRules) {
+            if (rule.selectorText === ":root" && rule.style) {
+              for (const prop of rule.style) if (prop.startsWith("--")) rootCssVarCount++;
+            }
+          }
+        } catch {}
+      }
+
+      const uniqueSizes = [...new Set(fontSizes)].sort((a, b) => a - b);
+      const ratios = [];
+      for (let i = 1; i < uniqueSizes.length; i++) {
+        if (uniqueSizes[i - 1] > 0) ratios.push(uniqueSizes[i] / uniqueSizes[i - 1]);
+      }
+      const medianRatio = ratios.length
+        ? ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)]
+        : 1.25;
+
+      return {
+        bgSamples,
+        fgSamples,
+        typography: {
+          fontFamilies: [...fontFamilies].slice(0, 6),
+          fontSizesPx: uniqueSizes.slice(0, 12),
+          modularRatioEstimate: Math.round(medianRatio * 1000) / 1000,
+          fontWeights: [...fontWeights].slice(0, 8),
+          medianBodyLineHeight: lineHeights.length
+            ? lineHeights.sort((a, b) => a - b)[Math.floor(lineHeights.length / 2)]
+            : 1.5,
+          letterSpacingsPx: [...new Set(letterSpacings)].slice(0, 6),
+        },
+        layout: {
+          gridContainers: gridCount,
+          flexContainers: flexCount,
+          commonGaps: [...gaps].slice(0, 8),
+          commonRadii: [...radii].slice(0, 8),
+          elevationBias: shadowCount > borderCount ? "shadow-layered" : "border-and-tonal",
+          shadowedElements: shadowCount,
+          borderedElements: borderCount,
+          rootCssVarCount,
+        },
+      };
+    });
+
+    const colorSamples = [...domData.bgSamples, ...domData.fgSamples].map((item, idx, arr) => {
+      const lin = item.rgb.map((v) => srgbToLin(v / 255));
+      const lab = linToOklab(lin);
+      return {
+        lab,
+        lch: oklabToOklch(lab),
+        lin,
+        weight: item.weight,
+        x: round((idx % 10) / 10, 2),
+        y: round(idx / (arr.length || 1), 2),
+      };
+    });
+    const colorStats = summarizeColorSamples(colorSamples);
+
+    return {
+      kind: "web",
+      source: url,
+      viewport: { width: 1440, height: 900 },
+      typography: domData.typography,
+      layout: domData.layout,
+      ...colorStats,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+function makeScale(baseOklch, maxC) {
+  const stops = [
+    ["50", 0.97],
+    ["100", 0.93],
+    ["200", 0.86],
+    ["300", 0.77],
+    ["400", 0.68],
+    ["500", 0.58],
+    ["600", 0.49],
+    ["700", 0.4],
+    ["800", 0.31],
+    ["900", 0.22],
+    ["950", 0.15],
+  ];
+  const scale = {};
+  for (const [stop, L] of stops) {
+    const f = Math.max(0.18, 1 - Math.abs(L - 0.58) * 1.45);
+    scale[stop] = `oklch(${L} ${round(maxC * f, 4)} ${round(baseOklch.h, 1)})`;
+  }
+  return scale;
+}
+
+function solveInkContrast(inkOklch, canvasLin, wantLightInk) {
+  let l = inkOklch.l;
+  for (let i = 0; i < 40; i++) {
+    const { linearRgb } = oklchToLinear({ l, c: inkOklch.c, h: inkOklch.h });
+    if (apcaLc(linearRgb, canvasLin) >= 75) break;
+    l = wantLightInk ? Math.min(0.98, l + 0.02) : Math.max(0.08, l - 0.02);
+  }
+  return { ...inkOklch, l: round(l, 3) };
+}
+
+function flipRoleLightness(roles) {
+  const flipL = (l) => round(clamp(1.06 - l, 0.08, 0.97), 3);
+  const canvas = buildRole(
+    roles.canvas.weight,
+    { ...roles.canvas.oklch, l: flipL(roles.canvas.oklch.l) },
+    roles.canvas.anchor,
+  );
+  const surface = buildRole(
+    roles.surface.weight,
+    { ...roles.surface.oklch, l: flipL(roles.surface.oklch.l) },
+    roles.surface.anchor,
+  );
+  const wantLightInk = canvas.oklch.l < 0.55;
+  const rawInk = { ...roles.ink.oklch, l: flipL(roles.ink.oklch.l) };
+  const solvedInk = solveInkContrast(rawInk, canvas.linearRgb, wantLightInk);
+  return {
+    canvas,
+    surface,
+    ink: buildRole(roles.ink.weight, solvedInk, roles.ink.anchor),
+    primaryAccent: buildRole(
+      roles.primaryAccent.weight,
+      roles.primaryAccent.oklch,
+      roles.primaryAccent.anchor,
+    ),
+    secondaryHighlight: buildRole(
+      roles.secondaryHighlight.weight,
+      roles.secondaryHighlight.oklch,
+      roles.secondaryHighlight.anchor,
+    ),
+  };
+}
+
+function seedWorkspace(flags) {
+  if (!flags.telemetry || !flags.workspace) {
+    process.stderr.write(
+      "Usage error: seed-workspace requires --telemetry <telemetry.json> and --workspace <dir>.\n",
+    );
+    process.exit(2);
+  }
+  const tPath = path.resolve(flags.telemetry);
+  if (!existsSync(tPath)) {
+    process.stderr.write(`Telemetry file not found: ${tPath}\n`);
+    process.exit(1);
+  }
+  const telemetry = JSON.parse(readFileSync(tPath, "utf8"));
+  const primaryIdx = Number.parseInt(flags["primary-index"] ?? "0", 10);
+  const ref = telemetry.references?.[primaryIdx];
+  if (!ref?.roles) {
+    process.stderr.write(`Reference index ${primaryIdx} missing roles in ${tPath}.\n`);
+    process.exit(1);
+  }
+
+  const hueShift = Number(flags["hue-shift"] ?? "0");
+  if (!Number.isFinite(hueShift)) {
+    process.stderr.write("Usage error: --hue-shift must be a numeric degree offset.\n");
+    process.exit(2);
+  }
+  const flip = Boolean(flags["flip-polarity"]);
+  const polarity = flags.polarity === "dual" ? "dual" : "single";
+
+  const rot = (o) => ({ ...o, h: (((o.h + hueShift) % 360) + 360) % 360 });
+  let roles = {
+    canvas: buildRole(ref.roles.canvas.weight, ref.roles.canvas.oklch, ref.roles.canvas.anchor),
+    surface: buildRole(ref.roles.surface.weight, ref.roles.surface.oklch, ref.roles.surface.anchor),
+    ink: buildRole(ref.roles.ink.weight, ref.roles.ink.oklch, ref.roles.ink.anchor),
+    primaryAccent: buildRole(
+      ref.roles.primaryAccent.weight,
+      rot(ref.roles.primaryAccent.oklch),
+      ref.roles.primaryAccent.anchor,
+    ),
+    secondaryHighlight: buildRole(
+      ref.roles.secondaryHighlight.weight,
+      rot(ref.roles.secondaryHighlight.oklch),
+      ref.roles.secondaryHighlight.anchor,
+    ),
+  };
+  if (flip) roles = flipRoleLightness(roles);
+
+  const palette = {
+    version: "1.0",
+    polarity,
+    moodboardRef: "./moodboard.png",
+    roles,
+    tonalScales: {
+      curveParams: { chromaPeakL: round(roles.primaryAccent.oklch.l, 2), hueShiftDeg: 4.0 },
+      primaryAccent: makeScale(
+        roles.primaryAccent.oklch,
+        Math.max(0.08, roles.primaryAccent.oklch.c),
+      ),
+      neutral: makeScale(
+        roles.canvas.oklch,
+        Math.min(0.025, Math.max(0.008, roles.canvas.oklch.c)),
+      ),
+    },
+    contrastAudit: buildContrastAudit(roles),
+  };
+  if (polarity === "dual") palette.alternateRoles = flipRoleLightness(roles);
+
+  const wsDir = path.resolve(flags.workspace);
+  const refsDir = path.join(wsDir, "_references");
+  mkdirSync(refsDir, { recursive: true });
+  const outPalette = path.join(wsDir, "palette.json");
+  writeFileSync(outPalette, `${JSON.stringify(palette, null, 2)}\n`);
+
+  process.stdout.write(
+    `${JSON.stringify({
+      ok: true,
+      workspace: wsDir,
+      palettePath: outPalette,
+      referencesDir: refsDir,
+      primarySource: ref.source,
+      polarity,
+      hueShiftDeg: hueShift,
+      flippedPolarity: flip,
+    })}\n`,
+  );
+}
+
+function parseArgs(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(HELP_TEXT);
+    process.exit(0);
+  }
+  const cmd = argv[0];
+  if (!cmd || cmd.startsWith("-")) {
+    process.stderr.write(
+      "Usage error: subcommand (image|web|seed-workspace) is required. Run with --help.\n",
+    );
+    process.exit(2);
+  }
+  const flags = {};
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      process.stderr.write(`Unknown argument '${arg}'. Run with --help.\n`);
+      process.exit(2);
+    }
+    if (arg === "--flip-polarity") {
+      flags["flip-polarity"] = true;
+      continue;
+    }
+    const val = argv[++i];
+    if (!val || val.startsWith("--")) {
+      process.stderr.write(`Flag '${arg}' requires a value.\n`);
+      process.exit(2);
+    }
+    flags[arg.slice(2)] = val;
+  }
+  return { cmd, flags };
+}
+
+async function main() {
+  const { cmd, flags } = parseArgs(process.argv.slice(2));
+  const allowed = {
+    image: new Set(["input", "out"]),
+    web: new Set(["url", "out"]),
+    "seed-workspace": new Set([
+      "telemetry",
+      "workspace",
+      "primary-index",
+      "hue-shift",
+      "flip-polarity",
+      "polarity",
+    ]),
+  }[cmd];
+  if (!allowed) {
+    process.stderr.write(`Unknown subcommand '${cmd}'. Run with --help.\n`);
+    process.exit(2);
+  }
+  for (const k of Object.keys(flags)) {
+    if (!allowed.has(k)) {
+      process.stderr.write(`Unknown flag '--${k}' for '${cmd}'. Run with --help.\n`);
+      process.exit(2);
+    }
+  }
+
+  if (cmd === "seed-workspace") {
+    seedWorkspace(flags);
+    return;
+  }
+
+  if (cmd === "image") {
+    if (!flags.input) {
+      process.stderr.write("Usage error: image requires --input <img1>[,<img2>...].\n");
+      process.exit(2);
+    }
+    const inputs = flags.input
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const p of inputs) {
+      if (!existsSync(path.resolve(p))) {
+        process.stderr.write(`Reference image not found: ${path.resolve(p)}\n`);
+        process.exit(1);
+      }
+    }
+    const refs = [];
+    for (const p of inputs) {
+      try {
+        refs.push(await analyzeImageFile(path.resolve(p)));
+      } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(1);
+      }
+    }
+    const pols = [...new Set(refs.map((r) => r.polarity))];
+    const chromas = refs.map((r) => r.p90Chroma);
+    const spaces = refs.map((r) => r.negativeSpaceRatio);
+    const telemetry = {
+      ok: true,
+      mode: refs.length > 1 ? "multi-reference" : "single-reference",
+      references: refs,
+      sharedInvariants: {
+        polarityConsensus: pols.length === 1 ? pols[0] : "mixed",
+        chromaP90Range: [Math.min(...chromas), Math.max(...chromas)],
+        negativeSpaceRange: [Math.min(...spaces), Math.max(...spaces)],
+      },
+    };
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      mkdirSync(path.dirname(outPath), { recursive: true });
+      writeFileSync(outPath, `${JSON.stringify(telemetry, null, 2)}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, out: outPath, count: refs.length, sharedInvariants: telemetry.sharedInvariants })}\n`,
+      );
+      return;
+    }
+    process.stdout.write(
+      `${JSON.stringify({ ok: true, count: refs.length, sharedInvariants: telemetry.sharedInvariants, primaryHexes: refs[0].roles })}\n`,
+    );
+    return;
+  }
+
+  if (cmd === "web") {
+    if (!flags.url) {
+      process.stderr.write("Usage error: web requires --url <local-or-public-url>.\n");
+      process.exit(2);
+    }
+    let ref;
+    try {
+      ref = await analyzeWebPage(flags.url);
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
+    const telemetry = { ok: true, mode: "web-reference", references: [ref] };
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      mkdirSync(path.dirname(outPath), { recursive: true });
+      writeFileSync(outPath, `${JSON.stringify(telemetry, null, 2)}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, out: outPath, url: flags.url, polarity: ref.polarity, typography: ref.typography, layout: ref.layout })}\n`,
+      );
+      return;
+    }
+    process.stdout.write(
+      `${JSON.stringify({ ok: true, url: flags.url, polarity: ref.polarity, typography: ref.typography, layout: ref.layout })}\n`,
+    );
+  }
+}
+
+main();

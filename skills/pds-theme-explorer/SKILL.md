@@ -1,6 +1,6 @@
 ---
 name: pds-theme-explorer
-description: "Moodboard creation, Oklch perceptual palette extraction, serverless studio.html tuning, and multi-medium case probing in .pro-designer/workspace/. Use when exploring a new visual aesthetic, tuning colors, or iterating on cross-medium cases. Not for creating reusable case suites (pds-case-builder) or compiling final Theme Skills (pds-theme-compiler)."
+description: "Moodboard creation from scratch, Oklch perceptual palette extraction, serverless studio.html tuning, and multi-medium case probing in .pro-designer/workspace/. Use when exploring a new visual aesthetic, tuning colors, or iterating on cross-medium cases. Not for distilling existing reference posters or websites (pds-design-distiller), creating reusable case suites (pds-case-builder), or compiling final Theme Skills (pds-theme-compiler)."
 license: Apache-2.0
 compatibility: Requires Node.js >= 20 (or Bun >= 1.1) for bundled Oklch and HTML builder scripts.
 ---
@@ -8,6 +8,8 @@ compatibility: Requires Node.js >= 20 (or Bun >= 1.1) for bundled Oklch and HTML
 # Theme Explorer (Steps 1–3)
 
 Explore aesthetics iteratively inside `.pro-designer/workspace/` as a mutable living draft until the moodboard, `palette.json`, and `aesthetic-decisions.md` converge across media.
+
+> **Entering from `pds-design-distiller`:** if `.pro-designer/workspace/` already contains distilled `palette.json`, newly synthesized `moodboard.png`, and `design-study.md`, skip Step 1 and enter directly at **Step 2 (`studio.html` tuning)** and **Step 3 (Case Probing)**.
 
 ## Step 1: Moodboard Creation
 
