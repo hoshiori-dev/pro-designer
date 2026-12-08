@@ -264,7 +264,24 @@ function round(n, decimals) {
 }
 
 function escapeHtml(s) {
-  return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+const FONT_NAME_RE = /^[A-Za-z0-9 _-]+$/;
+
+function validateFontName(name, flagName) {
+  if (!FONT_NAME_RE.test(name)) {
+    process.stderr.write(
+      `Invalid ${flagName} '${name}': only alphanumeric characters, spaces, underscores, and hyphens are allowed.\n`,
+    );
+    process.exit(2);
+  }
+  return name;
 }
 
 function parseArgs(argv) {
@@ -335,14 +352,23 @@ function runScale(flags) {
   for (const step of steps) {
     const minVal = basePx * (ratio * 0.94) ** step;
     const maxVal = maxPx * ratio ** step;
-    const minRem = round(minVal / 16, 4);
-    const maxRem = round(maxVal / 16, 4);
+    const lowVal = Math.min(minVal, maxVal);
+    const highVal = Math.max(minVal, maxVal);
+    const lowRem = round(lowVal / 16, 4);
+    const highRem = round(highVal / 16, 4);
     const slope = ((maxVal - minVal) / (maxVw - minVw)) * 100;
     const intercept = (minVal - (slope * minVw) / 100) / 16;
-    const clampVal = `clamp(${minRem}rem, ${round(intercept, 4)}rem + ${round(slope, 4)}vw, ${maxRem}rem)`;
+    const slopeRounded = round(slope, 4);
+    const slopeExpr = slopeRounded < 0 ? `- ${Math.abs(slopeRounded)}vw` : `+ ${slopeRounded}vw`;
+    const clampVal = `clamp(${lowRem}rem, ${round(intercept, 4)}rem ${slopeExpr}, ${highRem}rem)`;
     const lineHeight = step >= 2 ? 1.15 : step <= -1 ? 1.45 : 1.55;
     const key = `--pds-type-step-${step}`;
-    tokens[key] = { minPx: round(minVal, 2), maxPx: round(maxVal, 2), clamp: clampVal, lineHeight };
+    tokens[key] = {
+      minPx: round(lowVal, 2),
+      maxPx: round(highVal, 2),
+      clamp: clampVal,
+      lineHeight,
+    };
     cssLines.push(`  ${key}: ${clampVal};`);
     cssLines.push(`  ${key}-lh: ${lineHeight};`);
   }
@@ -366,11 +392,13 @@ function runMetrics(flags) {
   const fallbackX = Number(flags["fallback-x-height"]);
   const ascent = flags.ascent !== undefined ? Number(flags.ascent) : 0.96;
   const descent = flags.descent !== undefined ? Number(flags.descent) : -0.25;
-  const family = flags.family ?? "FallbackAdjusted";
+  const family = validateFontName(flags.family ?? "FallbackAdjusted", "--family");
 
   if (
     !Number.isFinite(primaryX) ||
     !Number.isFinite(fallbackX) ||
+    !Number.isFinite(ascent) ||
+    !Number.isFinite(descent) ||
     primaryX <= 0 ||
     fallbackX <= 0
   ) {
@@ -412,7 +440,8 @@ function runSpecimen(flags) {
   const fontNames = fontsRaw
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((name) => validateFontName(name, "--fonts"));
   if (fontNames.length === 0) {
     process.stderr.write("Provide at least one font name under --fonts.\n");
     process.exit(2);
@@ -423,15 +452,23 @@ function runSpecimen(flags) {
     flags.body ??
     "The quick brown fox jumps over 0123456789 lazy dogs. 中英文混排时的字高、字重节奏与表格等宽数字对齐实测。";
 
-  const cards = fontNames
+  const headLinks = Array.from(new Set(fontNames))
     .map((name) => {
       const meta = FONT_CATALOG.find((f) => f.name.toLowerCase() === name.toLowerCase());
       const gfSlug = encodeURIComponent(name).replaceAll("%20", "+");
+      const hasVarWeight = meta?.variableAxes.includes("wght");
+      const query = hasVarWeight ? `${gfSlug}:wght@300..800` : gfSlug;
+      return `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${query}&display=swap" />`;
+    })
+    .join("\n");
+
+  const cards = fontNames
+    .map((name) => {
+      const meta = FONT_CATALOG.find((f) => f.name.toLowerCase() === name.toLowerCase());
       const metaText = meta
         ? `${meta.category} · axes: ${meta.variableAxes.join(", ") || "static"} · x-height: ${meta.xHeightRatio} · ${meta.fontsourcePkg}`
         : "Custom / local font family";
       return `<section class="card" style="font-family: '${escapeHtml(name)}', system-ui, sans-serif">
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${gfSlug}:wght@300..800&display=swap" />
         <div class="meta"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(metaText)}</span></div>
         <h2 style="font-size:42px;line-height:1.1;margin:8px 0">${escapeHtml(titleText)}</h2>
         <p style="font-size:16px;line-height:1.6">${escapeHtml(bodyText)}</p>
@@ -446,6 +483,7 @@ function runSpecimen(flags) {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Pro Designer — Type Specimen</title>
+${headLinks}
 <style>
   body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #101218; color: #eef1f7; }
   header { margin-bottom: 18px; font-size: 14px; color: #98a2b3; }
@@ -484,16 +522,29 @@ function main() {
   }
 
   const cmd = parsed.positional[0];
+  const allowedByCmd = {
+    filter: new Set(["category", "script", "variable", "tabular-nums"]),
+    scale: new Set(["base-px", "max-px", "ratio", "min-vw", "max-vw", "out-css"]),
+    metrics: new Set(["primary-x-height", "fallback-x-height", "ascent", "descent", "family"]),
+    specimen: new Set(["fonts", "out", "title", "body"]),
+  };
+  const allowed = allowedByCmd[cmd];
+  if (!allowed || parsed.positional.length > 1) {
+    process.stderr.write(
+      `Unknown subcommand or extra arguments '${parsed.positional.join(" ")}'. Expected filter, scale, metrics, or specimen.\n`,
+    );
+    process.exit(2);
+  }
+  for (const key of Object.keys(parsed.flags)) {
+    if (key !== "help" && !allowed.has(key)) {
+      process.stderr.write(`Unknown flag '--${key}' for '${cmd}'.\n`);
+      process.exit(2);
+    }
+  }
   if (cmd === "filter") runFilter(parsed.flags);
   else if (cmd === "scale") runScale(parsed.flags);
   else if (cmd === "metrics") runMetrics(parsed.flags);
   else if (cmd === "specimen") runSpecimen(parsed.flags);
-  else {
-    process.stderr.write(
-      `Unknown subcommand '${cmd}'. Expected filter, scale, metrics, or specimen.\n`,
-    );
-    process.exit(2);
-  }
 }
 
 main();

@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import dns from "node:dns/promises";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HELP_TEXT = `Usage:
   node capture-and-verify.mjs verify --handoff-dir <dir>
@@ -24,6 +27,35 @@ const REQUIRED_SECTIONS = [
 ];
 
 const TEMPLATE_LINE_RE = /<\/?[A-Za-z][A-Za-z0-9.:_-]*(?:\s|>|\/>)/;
+const ANY_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9.:_-]*(?:\s[^<>]*?)?\/?>/g;
+const CLOSE_OR_SELF_TAG_RE = /<\/[A-Za-z][A-Za-z0-9.:_-]*\s*>|\/>/;
+const VIEWPORT_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function inspectCodeBlock(blockLines, fenceLang, fenceStartLine, endLine, errors) {
+  const joined = blockLines.join("\n");
+  const hasCloseOrSelf = CLOSE_OR_SELF_TAG_RE.test(joined);
+  if (["ts", "typescript", "json"].includes(fenceLang) && !hasCloseOrSelf) {
+    return;
+  }
+
+  const markupLines = blockLines.filter((l) => TEMPLATE_LINE_RE.test(l)).length;
+  const isTemplateLang = ["html", "jsx", "tsx", "vue", "svelte", "xml"].includes(fenceLang);
+  const totalTags = isTemplateLang || hasCloseOrSelf ? (joined.match(ANY_TAG_RE) ?? []).length : 0;
+
+  if (
+    markupLines > 3 ||
+    totalTags > 6 ||
+    (isTemplateLang && blockLines.length > 3 && markupLines >= 2)
+  ) {
+    errors.push(
+      `HANDOFF.md:${fenceStartLine}-${endLine} leaks HTML/JSX/template markup (${blockLines.length} lines, ${totalTags} tags). Replace the raw DOM/JSX tree with Layout & Token Mapping specifications.`,
+    );
+  }
+}
 
 function verifyHandoffDir(handoffDir) {
   const errors = [];
@@ -35,26 +67,13 @@ function verifyHandoffDir(handoffDir) {
   const content = readFileSync(mdPath, "utf8");
   const lines = content.split(/\r?\n/);
 
-  for (const section of REQUIRED_SECTIONS) {
-    if (!content.includes(section)) {
-      errors.push(`HANDOFF.md is missing required section: '${section}'.`);
-    }
-  }
-
-  // Check referenced snapshots/*.png exist
-  for (const match of content.matchAll(/(?:\.\/)?(snapshots\/[A-Za-z0-9_.-]+\.png)/g)) {
-    const rel = match[1];
-    if (rel && !existsSync(path.join(handoffDir, rel))) {
-      errors.push(`HANDOFF.md references missing snapshot file: ${rel}`);
-    }
-  }
-
-  // Check fenced code blocks for >3-line HTML/JSX/Vue/Svelte markup trees
+  // Scan fences once so headings/snapshots outside fences and block markup inside fences are checked cleanly
   let inFence = false;
   let fenceMarker = "";
   let fenceStartLine = 0;
   let fenceLang = "";
   let blockLines = [];
+  const outsideFenceLines = [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
@@ -67,18 +86,14 @@ function verifyHandoffDir(handoffDir) {
         fenceLang = (openMatch[2] ?? "").toLowerCase();
         fenceStartLine = i + 1;
         blockLines = [];
+      } else {
+        outsideFenceLines.push(line);
       }
       continue;
     }
 
     if (trimmed.startsWith(fenceMarker)) {
-      const markupLines = blockLines.filter((l) => TEMPLATE_LINE_RE.test(l)).length;
-      const isTemplateLang = ["html", "jsx", "tsx", "vue", "svelte", "xml"].includes(fenceLang);
-      if (markupLines > 3 || (isTemplateLang && blockLines.length > 3 && markupLines >= 2)) {
-        errors.push(
-          `HANDOFF.md:${fenceStartLine}-${i + 1} leaks >3 lines of HTML/JSX/template markup (${blockLines.length} lines). Replace the raw DOM/JSX tree with Layout & Token Mapping specifications.`,
-        );
-      }
+      inspectCodeBlock(blockLines, fenceLang, fenceStartLine, i + 1, errors);
       inFence = false;
       continue;
     }
@@ -86,15 +101,49 @@ function verifyHandoffDir(handoffDir) {
     blockLines.push(line);
   }
 
+  if (inFence) {
+    errors.push(`HANDOFF.md:${fenceStartLine} has an unclosed code fence.`);
+    inspectCodeBlock(blockLines, fenceLang, fenceStartLine, lines.length, errors);
+  }
+
+  const outsideContent = outsideFenceLines.join("\n");
+  for (const section of REQUIRED_SECTIONS) {
+    const headingRe = new RegExp(`^#{2,3}\\s+.*${escapeRegex(section)}`, "im");
+    if (!headingRe.test(outsideContent)) {
+      errors.push(`HANDOFF.md is missing required Markdown heading (##/###): '${section}'.`);
+    }
+  }
+
+  // Check referenced snapshots/**/*.png exist and at least 1 valid snapshot is referenced
+  const snapshotsRoot = path.resolve(handoffDir, "snapshots");
+  let validSnapshotRefs = 0;
+  for (const match of outsideContent.matchAll(/(?:\.\/)?(snapshots\/[A-Za-z0-9_./-]+\.png)/g)) {
+    const rel = match[1];
+    if (!rel) continue;
+    if (rel.split("/").some((seg) => seg === "..")) {
+      errors.push(`HANDOFF.md contains snapshot path traversal: ${rel}`);
+      continue;
+    }
+    const resolved = path.resolve(handoffDir, rel);
+    if (!resolved.startsWith(`${snapshotsRoot}${path.sep}`)) {
+      errors.push(`HANDOFF.md snapshot link escapes snapshots/: ${rel}`);
+      continue;
+    }
+    if (!existsSync(resolved)) {
+      errors.push(`HANDOFF.md references missing snapshot file: ${rel}`);
+      continue;
+    }
+    validSnapshotRefs++;
+  }
+  if (validSnapshotRefs === 0) {
+    errors.push("HANDOFF.md must reference at least one existing snapshot under snapshots/*.png.");
+  }
+
   return errors;
 }
 
 async function loadPlaywright() {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
-  try {
-    const m = unwrap(await import("playwright"));
-    if (m) return m;
-  } catch {}
   const tryReq = async (base) => {
     try {
       const req = createRequire(base);
@@ -107,16 +156,123 @@ async function loadPlaywright() {
     } catch {}
     return null;
   };
-  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
-  if (cwdHit) return cwdHit;
+  const explicit = (process.env.PDS_PLAYWRIGHT_PATH ?? "").trim();
+  if (explicit) {
+    const hit = await tryReq(explicit);
+    if (hit) return hit;
+  }
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const pluginData = (process.env.PLUGIN_DATA ?? "").trim();
+  if (pluginData && pluginData !== "$" + "{PLUGIN_DATA}") {
+    const hit = await tryReq(path.join(pluginData, "package.json"));
+    if (hit) return hit;
+  }
   for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
     const hit = await tryReq(path.join(dir, "_"));
     if (hit) return hit;
   }
+  if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+    if (cwdHit) return cwdHit;
+  }
   return null;
 }
 
+function isDisallowedNonLoopbackIp(rawIp) {
+  let ip = rawIp.trim().toLowerCase();
+  if (ip.startsWith("::ffff:")) {
+    const tail = ip.slice(7);
+    if (net.isIPv4(tail)) ip = tail;
+    else {
+      const hm = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+      if (hm) {
+        const hi = Number.parseInt(hm[1], 16);
+        const lo = Number.parseInt(hm[2], 16);
+        ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      }
+    }
+  }
+  if (net.isIPv4(ip)) {
+    if (ip.startsWith("127.")) return false;
+    const [a, b] = ip.split(".").map((n) => Number.parseInt(n, 10));
+    if (a === 0 || a === 10 || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)) {
+      return true;
+    }
+    if ((a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === "::1") return false;
+    if (
+      ip === "::" ||
+      ip.startsWith("fc") ||
+      ip.startsWith("fd") ||
+      ip.startsWith("fe8") ||
+      ip.startsWith("fe9") ||
+      ip.startsWith("fea") ||
+      ip.startsWith("feb") ||
+      ip.startsWith("ff")
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function validateCaptureUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (u.protocol === "file:") {
+    const targetPath = fileURLToPath(u);
+    if (!/\.(html|htm)$/i.test(targetPath)) {
+      throw new Error(`Refusing non-HTML file:// URL in capture: ${rawUrl}`);
+    }
+    const lst = lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file URL target: ${rawUrl}`);
+    }
+    const realTarget = realpathSync(targetPath);
+    const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    const ok = allowedRoots.some(
+      (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
+    );
+    if (!ok) {
+      throw new Error(`Refusing file:// URL outside workspace or temp dir: ${rawUrl}`);
+    }
+    return rawUrl;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(
+      `Unsupported URL protocol '${u.protocol}'. Use http:, https:, or workspace file:// .html.`,
+    );
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error(`Refusing metadata host '${host}'.`);
+  }
+  if (net.isIP(host)) {
+    if (isDisallowedNonLoopbackIp(host)) {
+      throw new Error(`Refusing private or link-local IP '${host}'.`);
+    }
+  } else if (host !== "localhost") {
+    const recs = await dns.lookup(host, { all: true });
+    if (recs.some((r) => isDisallowedNonLoopbackIp(r.address))) {
+      throw new Error(`Refusing host '${host}' resolving to private or link-local IP.`);
+    }
+  }
+  return rawUrl;
+}
+
 async function captureSnapshots(url, handoffDir, viewportList) {
+  await validateCaptureUrl(url);
   const playwright = await loadPlaywright();
   if (!playwright) {
     process.stderr.write(
@@ -157,26 +313,37 @@ async function main() {
   let handoffDir;
   let url;
   let viewports = ["desktop", "mobile"];
+  let viewportsExplicit = false;
+
+  const takeValue = (flag, idx) => {
+    const val = args[idx];
+    if (!val || val.startsWith("--")) {
+      process.stderr.write(`Flag '${flag}' requires a value.\n`);
+      process.exit(2);
+    }
+    return val;
+  };
 
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
+    const arg = args[i] ?? "";
     if (arg === "--help" || arg === "-h") {
       process.stdout.write(HELP_TEXT);
       process.exit(0);
     } else if (!arg.startsWith("--") && !cmd) {
       cmd = arg;
     } else if (arg === "--handoff-dir") {
-      handoffDir = args[++i];
+      handoffDir = takeValue(arg, ++i);
     } else if (arg === "--url") {
-      url = args[++i];
+      url = takeValue(arg, ++i);
     } else if (arg === "--viewports") {
-      const raw = args[++i] ?? "";
+      const raw = takeValue(arg, ++i);
+      viewportsExplicit = true;
       viewports = raw
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
     } else {
-      process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
+      process.stderr.write(`Unknown or unexpected argument: ${arg}. Run with --help.\n`);
       process.exit(2);
     }
   }
@@ -184,6 +351,18 @@ async function main() {
   if (!cmd || !handoffDir || !["verify", "capture"].includes(cmd)) {
     process.stderr.write(
       "Usage error: expected 'verify --handoff-dir <dir>' or 'capture --url <url> --handoff-dir <dir>'.\n",
+    );
+    process.exit(2);
+  }
+
+  if (cmd === "verify" && (url !== undefined || viewportsExplicit)) {
+    process.stderr.write("Usage error: 'verify' only accepts --handoff-dir <dir>.\n");
+    process.exit(2);
+  }
+
+  if (viewports.length === 0 || viewports.some((vp) => !VIEWPORT_NAME_RE.test(vp))) {
+    process.stderr.write(
+      `Invalid --viewports value '${viewports.join(",")}': each name must match /^[A-Za-z0-9_-]{1,32}$/.\n`,
     );
     process.exit(2);
   }
@@ -216,4 +395,9 @@ async function main() {
   }
 }
 
-main();
+main().catch((err) => {
+  process.stderr.write(
+    `capture-and-verify error: ${err instanceof Error ? err.message : String(err)}\n`,
+  );
+  process.exit(1);
+});

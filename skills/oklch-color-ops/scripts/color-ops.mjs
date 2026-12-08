@@ -120,14 +120,19 @@ function parseColor(input) {
     const lab = linToOklab(lin[0], lin[1], lin[2]);
     return { ...oklabToOklch(lab.L, lab.a, lab.b), lab, lin };
   }
-  const okm = /^oklch\(\s*([0-9.]+%?)\s+([0-9.]+)\s+([0-9.]+)(?:deg)?\s*(?:\/\s*[^)]+)?\)$/i.exec(
-    s,
-  );
+  const okm =
+    /^oklch\(\s*([-+]?[0-9.]+%?)\s+([-+]?[0-9.]+)\s+([-+]?[0-9.]+)(?:deg)?\s*(?:\/\s*[^)]+)?\)$/i.exec(
+      s,
+    );
   if (okm?.[1] && okm[2] && okm[3]) {
     const lRaw = okm[1];
     const l = lRaw.endsWith("%") ? Number.parseFloat(lRaw) / 100 : Number.parseFloat(lRaw);
     const c = Number.parseFloat(okm[2]);
-    const h = Number.parseFloat(okm[3]);
+    const hRaw = Number.parseFloat(okm[3]);
+    if (!Number.isFinite(l) || !Number.isFinite(c) || !Number.isFinite(hRaw)) {
+      throw new Error(`Invalid numeric values in oklch color '${input}'.`);
+    }
+    const h = ((hRaw % 360) + 360) % 360;
     const lab = oklchToOklab(l, c, h);
     const { lin } = oklchToSrgb(l, c, h);
     return { l, c, h, lab, lin };
@@ -166,12 +171,35 @@ function runSolveContrast(flags) {
   }
   const targetApca = flags["target-apca"] !== undefined ? Number(flags["target-apca"]) : 60;
   const targetWcag = flags["target-wcag"] !== undefined ? Number(flags["target-wcag"]) : 4.5;
+  if (
+    !Number.isFinite(targetApca) ||
+    !Number.isFinite(targetWcag) ||
+    targetApca < 0 ||
+    targetWcag < 1
+  ) {
+    process.stderr.write(
+      "Usage error: --target-apca must be >= 0 and --target-wcag must be >= 1.\n",
+    );
+    process.exit(2);
+  }
   const fg = parseColor(fgRaw);
   const bg = parseColor(bgRaw);
 
   const passes = (l) => {
     const { lin } = oklchToSrgb(l, fg.c, fg.h);
     return apcaLc(lin, bg.lin) >= targetApca && wcagRatio(lin, bg.lin) >= targetWcag;
+  };
+  const evalQuantized = (l) => {
+    const sol = oklchToSrgb(l, fg.c, fg.h);
+    const qLin = parseColor(sol.hex).lin;
+    const apca = apcaLc(qLin, bg.lin);
+    const wcag = wcagRatio(qLin, bg.lin);
+    return {
+      sol,
+      apca,
+      wcag,
+      passes: apca >= targetApca && wcag >= targetWcag,
+    };
   };
 
   const solutions = [];
@@ -185,14 +213,19 @@ function runSolveContrast(flags) {
         if (passes(mid)) lo = mid;
         else hi = mid;
       }
-      const sol = oklchToSrgb(lo, fg.c, fg.h);
+      let lQ = Math.max(0, Math.floor(lo * 1000) / 1000);
+      let q = evalQuantized(lQ);
+      while (!q.passes && lQ > 0.001) {
+        lQ = round(lQ - 0.001, 3);
+        q = evalQuantized(lQ);
+      }
       solutions.push({
         direction: "darker",
-        oklch: `oklch(${round(lo, 3)} ${round(fg.c, 4)} ${round(fg.h, 1)})`,
-        srgbHex: sol.hex,
-        apcaLc: round(apcaLc(sol.lin, bg.lin), 1),
-        wcagRatio: round(wcagRatio(sol.lin, bg.lin), 2),
-        deltaL: round(lo - fg.l, 3),
+        oklch: `oklch(${lQ} ${round(fg.c, 4)} ${round(fg.h, 1)})`,
+        srgbHex: q.sol.hex,
+        apcaLc: round(q.apca, 1),
+        wcagRatio: round(q.wcag, 2),
+        deltaL: round(lQ - fg.l, 3),
       });
     }
   }
@@ -207,14 +240,19 @@ function runSolveContrast(flags) {
         if (passes(mid)) hi = mid;
         else lo = mid;
       }
-      const sol = oklchToSrgb(hi, fg.c, fg.h);
+      let lQ = Math.min(1, Math.ceil(hi * 1000) / 1000);
+      let q = evalQuantized(lQ);
+      while (!q.passes && lQ < 0.999) {
+        lQ = round(lQ + 0.001, 3);
+        q = evalQuantized(lQ);
+      }
       solutions.push({
         direction: "lighter",
-        oklch: `oklch(${round(hi, 3)} ${round(fg.c, 4)} ${round(fg.h, 1)})`,
-        srgbHex: sol.hex,
-        apcaLc: round(apcaLc(sol.lin, bg.lin), 1),
-        wcagRatio: round(wcagRatio(sol.lin, bg.lin), 2),
-        deltaL: round(hi - fg.l, 3),
+        oklch: `oklch(${lQ} ${round(fg.c, 4)} ${round(fg.h, 1)})`,
+        srgbHex: q.sol.hex,
+        apcaLc: round(q.apca, 1),
+        wcagRatio: round(q.wcag, 2),
+        deltaL: round(lQ - fg.l, 3),
       });
     }
   }
@@ -321,6 +359,10 @@ function runAuditCss(flags) {
     process.exit(2);
   }
   const threshold = Number(flags.threshold ?? 0.035);
+  if (!Number.isFinite(threshold) || threshold < 0) {
+    process.stderr.write("Usage error: --threshold must be a non-negative number.\n");
+    process.exit(2);
+  }
   const root = path.resolve(dir);
   if (!existsSync(root)) {
     process.stderr.write(`Directory not found: ${root}\n`);
@@ -328,7 +370,7 @@ function runAuditCss(flags) {
   }
 
   const hits = new Map();
-  const colorRe = /#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|oklch\([^)]+\)/gi;
+  const colorRe = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|oklch\([^)]+\)/gi;
   for (const file of walkFiles(root)) {
     const text = readFileSync(file, "utf8");
     const rel = path.relative(root, file);
@@ -385,14 +427,27 @@ function runAuditCss(flags) {
     }
   }
 
-  process.stdout.write(
-    `${JSON.stringify({
+  let shownClusters = duplicateClusters.slice(0, 20);
+  let truncated = duplicateClusters.length > shownClusters.length;
+  let outJson = JSON.stringify({
+    ok: true,
+    uniqueLiterals: parsedColors.length,
+    clusterCount: duplicateClusters.length,
+    truncated,
+    duplicateClusters: shownClusters,
+  });
+  while (outJson.length > 9800 && shownClusters.length > 0) {
+    shownClusters = shownClusters.slice(0, -1);
+    truncated = true;
+    outJson = JSON.stringify({
       ok: true,
       uniqueLiterals: parsedColors.length,
       clusterCount: duplicateClusters.length,
-      duplicateClusters: duplicateClusters.slice(0, 20),
-    })}\n`,
-  );
+      truncated,
+      duplicateClusters: shownClusters,
+    });
+  }
+  process.stdout.write(`${outJson}\n`);
 }
 
 function main() {
@@ -417,20 +472,31 @@ function main() {
   }
 
   const cmd = positional[0];
-  if (!cmd) {
-    process.stdout.write(HELP_TEXT);
+  const allowedByCmd = {
+    "solve-contrast": new Set(["fg", "bg", "target-apca", "target-wcag"]),
+    derive: new Set(["anchor", "chart-count", "out-css"]),
+    "audit-css": new Set(["dir", "threshold"]),
+  };
+  const allowed = cmd ? allowedByCmd[cmd] : undefined;
+  if (!cmd || !allowed || positional.length > 1) {
+    if (!cmd) process.stdout.write(HELP_TEXT);
+    else {
+      process.stderr.write(
+        `Unknown subcommand or extra arguments '${positional.join(" ")}'. Expected solve-contrast, derive, or audit-css.\n`,
+      );
+    }
     process.exit(2);
+  }
+  for (const key of Object.keys(flags)) {
+    if (!allowed.has(key)) {
+      process.stderr.write(`Unknown flag '--${key}' for '${cmd}'.\n`);
+      process.exit(2);
+    }
   }
   try {
     if (cmd === "solve-contrast") runSolveContrast(flags);
     else if (cmd === "derive") runDerive(flags);
     else if (cmd === "audit-css") runAuditCss(flags);
-    else {
-      process.stderr.write(
-        `Unknown subcommand '${cmd}'. Expected solve-contrast, derive, or audit-css.\n`,
-      );
-      process.exit(2);
-    }
   } catch (err) {
     process.stderr.write(`color-ops error: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exit(1);
