@@ -124,7 +124,7 @@ function makeIndexedTrnsPng(
   ]);
 }
 
-describe("shipped runtime scripts and openrouter-image MCP", () => {
+describe("shipped runtime scripts", () => {
   it("enforces --help and exit code 2 on invalid arguments for every shipped script", () => {
     for (const script of SHIPPED_SCRIPTS) {
       const helpOut = execFileSync("node", [script, "--help"], { encoding: "utf8" });
@@ -399,16 +399,6 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
-  });
-
-  it("passes openrouter-image MCP stdio and HTTP-mocked image/SSRF/JSON-RPC smoke tests", () => {
-    const out = execFileSync("node", ["mcp/openrouter-image/smoke.test.mjs"], {
-      encoding: "utf8",
-    });
-    const parsed = JSON.parse(out) as { ok: boolean; server: string; mockApiTested?: boolean };
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.server, "openrouter-image");
-    assert.equal(parsed.mockApiTested, true);
   });
 
   it("runs typography-mechanics type-engine filter, scale, metrics, and specimen", () => {
@@ -1578,6 +1568,153 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
             "--out",
             path.join(tmp, "sym-out"),
           ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    // 6. design-md accepts orange, display-p3, and letterSpacing: normal; rejects negative fontSize & trailing garbage; bounds diff stdout
+    const validExtraDoc = path.join(tmp, "VALID-CSS4.md");
+    writeFileSync(
+      validExtraDoc,
+      [
+        "---",
+        "name: CSS4 Support",
+        "colors:",
+        '  primary: "orange"',
+        '  accent: "color(display-p3 0.2 0.6 0.9)"',
+        "typography:",
+        "  body:",
+        '    fontSize: "16px"',
+        "    fontWeight: 400",
+        '    lineHeight: "1.5"',
+        '    letterSpacing: "normal"',
+        "---",
+        "",
+        "## Overview",
+        "## Colors",
+        "## Typography",
+      ].join("\n"),
+    );
+    const validExtraLint = JSON.parse(
+      execFileSync(
+        "node",
+        ["skills/design-md/scripts/design-md.mjs", "lint", "--file", validExtraDoc],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; summary: { errors: number } };
+    assert.equal(validExtraLint.ok, true);
+    assert.equal(validExtraLint.summary.errors, 0);
+
+    const negFontDoc = path.join(tmp, "NEG-FONT.md");
+    writeFileSync(
+      negFontDoc,
+      [
+        "---",
+        "name: Bad Neg Font",
+        "colors:",
+        '  primary: "oklch(0.5 0.1 20 garbage)"',
+        "typography:",
+        "  body:",
+        '    fontSize: "-16px"',
+        "---",
+        "",
+        "## Overview",
+      ].join("\n"),
+    );
+    let negOut = "";
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/design-md/scripts/design-md.mjs", "lint", "--file", negFontDoc],
+          { encoding: "utf8", stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        if (typeof err === "object" && err !== null && "stdout" in err) {
+          negOut = String((err as { stdout?: unknown }).stdout ?? "");
+        }
+        return typeof err === "object" && err !== null && "status" in err && err.status === 1;
+      },
+    );
+    assert.match(negOut, /invalid-color-value/);
+    assert.match(negOut, /invalid-typography-value/);
+
+    const diffBase = path.join(tmp, "DIFF-A.md");
+    const diffNext = path.join(tmp, "DIFF-B.md");
+    writeFileSync(diffBase, '---\nname: A\ncolors:\n  primary: "#111111"\n---\n\n## Overview\n');
+    const manyAdded = Array.from(
+      { length: 220 },
+      (_, i) => `  token-extremely-verbose-name-number-${i}-padding: "#223344"`,
+    ).join("\n");
+    writeFileSync(
+      diffNext,
+      `---\nname: B\ncolors:\n  primary: "#111111"\n${manyAdded}\n---\n\n## Overview\n`,
+    );
+    const diffStdout = execFileSync(
+      "node",
+      ["skills/design-md/scripts/design-md.mjs", "diff", "--before", diffBase, "--after", diffNext],
+      { encoding: "utf8" },
+    );
+    assert.ok(diffStdout.length <= 10_000, `diff stdout exceeded 10k chars (${diffStdout.length})`);
+    assert.equal((JSON.parse(diffStdout) as { truncated?: boolean }).truncated, true);
+
+    // 7. compile-theme rejects missing roles.ink WITHOUT clobbering existing compiled tokens/palette.json
+    copyFileSync("assets/icon.png", path.join(ws, "moodboard.png"));
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(ws, "moodboard.png"),
+      "--out",
+      wsPalPath,
+    ]);
+    execFileSync("node", [
+      "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+      "--workspace",
+      ws,
+      "--out",
+      compiledDir,
+    ]);
+    const validPalSnap = readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8");
+    const validCssSnap = readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8");
+    const palWithoutInk = JSON.parse(readFileSync(wsPalPath, "utf8")) as {
+      roles: Record<string, unknown>;
+    };
+    delete palWithoutInk.roles.ink;
+    writeFileSync(wsPalPath, JSON.stringify(palWithoutInk));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            ws,
+            "--out",
+            compiledDir,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.equal(
+      readFileSync(path.join(compiledDir, "tokens", "palette.json"), "utf8"),
+      validPalSnap,
+    );
+    assert.equal(readFileSync(path.join(compiledDir, "tokens", "theme.css"), "utf8"), validCssSnap);
+
+    // 8. build-workbench rejects symlink aesthetic-decisions.md
+    const wbSymWs = path.join(tmp, "wb-sym");
+    mkdirSync(wbSymWs, { recursive: true });
+    symlinkSync(outsideImg, path.join(wbSymWs, "aesthetic-decisions.md"));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["skills/pds-theme-explorer/scripts/build-workbench.mjs", "--workspace", wbSymWs],
           { stdio: "pipe" },
         ),
       (err: unknown) =>
