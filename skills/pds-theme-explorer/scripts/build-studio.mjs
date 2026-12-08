@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 const HELP_TEXT = `Usage:
@@ -199,11 +206,15 @@ function wcag(fg, bg) {
   return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
 }
 function apcaLc(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linToSrgb(lin[0]);
+    const g = linToSrgb(lin[1]);
+    const b = linToSrgb(lin[2]);
+    return 0.2126729 * (r ** 2.4) + 0.7151522 * (g ** 2.4) + 0.072175 * (b ** 2.4);
+  };
   const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yt = soft(txtY);
-  const yb = soft(bgY);
+  const yt = soft(toY(textLin));
+  const yb = soft(toY(bgLin));
   if (Math.abs(yb - yt) < 0.0005) return 0;
   let lc = 0;
   if (yb > yt) {
@@ -257,43 +268,82 @@ function recomputeAll() {
   };
 }
 
-function render() {
-  recomputeAll();
-  document.getElementById("polarityBadge").textContent = "polarity: " + palette.polarity;
-  document.getElementById("activeRoleName").textContent = activeRole;
-  document.getElementById("peakVal").textContent = palette.tonalScales.curveParams.chromaPeakL;
-  document.getElementById("shiftVal").textContent = palette.tonalScales.curveParams.hueShiftDeg;
-  document.getElementById("peakSlider").value = palette.tonalScales.curveParams.chromaPeakL;
-  document.getElementById("shiftSlider").value = palette.tonalScales.curveParams.hueShiftDeg;
+const roleRowsMap = {};
 
+function ensureRoleRows() {
   const list = document.getElementById("rolesList");
+  if (Object.keys(roleRowsMap).length === ROLE_KEYS.length) return;
   list.innerHTML = "";
   for (const key of ROLE_KEYS) {
     const r = palette.roles[key];
     const row = document.createElement("div");
     row.className = "role-row";
-    row.style.borderColor = key === activeRole ? "var(--accent)" : "var(--border)";
     row.innerHTML =
       '<div class="role-head"><div style="display:flex;align-items:center;gap:8px">' +
-      '<div class="swatch" style="background:' + escHtml(r.srgbHex) + '"></div>' +
-      '<div><strong>' + escHtml(key) + '</strong> <span class="badge">' + Math.round(Number(r.weight) * 100) + '%</span> ' +
-      (r.srgbClipped ? '<span class="badge warn">P3 Clipped</span>' : '<span class="badge">sRGB</span>') +
-      '<div style="font-size:11px;color:var(--muted)">oklch(' + Number(r.oklch.l) + ' ' + Number(r.oklch.c) + ' ' + Number(r.oklch.h) + ') · ' + escHtml(r.srgbHex) + '</div></div></div></div>' +
+      '<div class="swatch"></div>' +
+      '<div><strong>' + escHtml(key) + '</strong> <span class="badge weight-badge"></span> <span class="badge gamut-badge"></span>' +
+      '<div class="role-readout" style="font-size:11px;color:var(--muted)"></div></div></div></div>' +
       '<div class="sliders">' +
-      '<label>L<input data-role="' + escHtml(key) + '" data-ch="l" type="range" min="0.05" max="0.99" step="0.005" value="' + Number(r.oklch.l) + '"></label>' +
-      '<label>C<input data-role="' + escHtml(key) + '" data-ch="c" type="range" min="0" max="0.32" step="0.002" value="' + Number(r.oklch.c) + '"></label>' +
-      '<label>H<input data-role="' + escHtml(key) + '" data-ch="h" type="range" min="0" max="360" step="1" value="' + Number(r.oklch.h) + '"></label>' +
+      '<label>L<input data-role="' + escHtml(key) + '" data-ch="l" type="range" min="0.05" max="0.99" step="0.005"></label>' +
+      '<label>C<input data-role="' + escHtml(key) + '" data-ch="c" type="range" min="0" max="0.32" step="0.002"></label>' +
+      '<label>H<input data-role="' + escHtml(key) + '" data-ch="h" type="range" min="0" max="360" step="1"></label>' +
       '</div>';
-    row.addEventListener("click", () => { activeRole = key; render(); });
-    list.appendChild(row);
-  }
-  list.querySelectorAll("input[data-role]").forEach((inp) => {
-    inp.addEventListener("input", (e) => {
-      const t = e.target;
-      palette.roles[t.dataset.role].oklch[t.dataset.ch] = Number(t.value);
+    row.addEventListener("click", (ev) => {
+      if (activeRole === key && ev.target && ev.target.tagName === "INPUT") return;
+      activeRole = key;
       render();
     });
-  });
+    const lSlider = row.querySelector('input[data-ch="l"]');
+    const cSlider = row.querySelector('input[data-ch="c"]');
+    const hSlider = row.querySelector('input[data-ch="h"]');
+    for (const inp of [lSlider, cSlider, hSlider]) {
+      inp.addEventListener("input", (e) => {
+        const t = e.target;
+        activeRole = key;
+        palette.roles[t.dataset.role].oklch[t.dataset.ch] = Number(t.value);
+        render();
+      });
+    }
+    roleRowsMap[key] = {
+      row,
+      swatch: row.querySelector(".swatch"),
+      weightBadge: row.querySelector(".weight-badge"),
+      gamutBadge: row.querySelector(".gamut-badge"),
+      readout: row.querySelector(".role-readout"),
+      lSlider,
+      cSlider,
+      hSlider,
+    };
+    list.appendChild(row);
+  }
+}
+
+function render() {
+  recomputeAll();
+  ensureRoleRows();
+  document.getElementById("polarityBadge").textContent = "polarity: " + palette.polarity;
+  document.getElementById("activeRoleName").textContent = activeRole;
+  document.getElementById("peakVal").textContent = palette.tonalScales.curveParams.chromaPeakL;
+  document.getElementById("shiftVal").textContent = palette.tonalScales.curveParams.hueShiftDeg;
+  const peakSlider = document.getElementById("peakSlider");
+  const shiftSlider = document.getElementById("shiftSlider");
+  if (document.activeElement !== peakSlider) peakSlider.value = palette.tonalScales.curveParams.chromaPeakL;
+  if (document.activeElement !== shiftSlider) shiftSlider.value = palette.tonalScales.curveParams.hueShiftDeg;
+
+  for (const key of ROLE_KEYS) {
+    const r = palette.roles[key];
+    const nodes = roleRowsMap[key];
+    nodes.row.style.borderColor = key === activeRole ? "var(--accent)" : "var(--border)";
+    nodes.swatch.style.background = r.srgbHex;
+    nodes.weightBadge.textContent = Math.round(Number(r.weight) * 100) + "%";
+    nodes.gamutBadge.textContent = r.srgbClipped ? "P3 Clipped" : "sRGB";
+    nodes.gamutBadge.className = r.srgbClipped ? "badge warn gamut-badge" : "badge gamut-badge";
+    nodes.readout.textContent =
+      "oklch(" + Number(r.oklch.l) + " " + Number(r.oklch.c) + " " + Number(r.oklch.h) + ") · " + r.srgbHex;
+    if (document.activeElement !== nodes.lSlider) nodes.lSlider.value = r.oklch.l;
+    if (document.activeElement !== nodes.cSlider) nodes.cSlider.value = r.oklch.c;
+    if (document.activeElement !== nodes.hSlider) nodes.hSlider.value = r.oklch.h;
+  }
 
   // Render 16:9 Spec Preview
   const frame = document.getElementById("specFrame");
@@ -474,6 +524,25 @@ render();
 `;
 }
 
+function readContainedWorkspaceBytes(wsRealRoot, filePath, expectedPng = false) {
+  const lst = lstatSync(filePath);
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    throw new Error(`Refusing symlink or non-file workspace asset: ${filePath}`);
+  }
+  const realFile = realpathSync(filePath);
+  if (realFile !== wsRealRoot && !realFile.startsWith(`${wsRealRoot}${path.sep}`)) {
+    throw new Error(`Refusing workspace asset outside ${wsRealRoot}: ${filePath}`);
+  }
+  const buf = readFileSync(realFile);
+  if (expectedPng) {
+    const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (buf.length < 8 || sig.some((b, idx) => buf[idx] !== b)) {
+      throw new Error(`Workspace moodboard is not a valid PNG: ${filePath}`);
+    }
+  }
+  return buf;
+}
+
 function main() {
   const args = process.argv.slice(2);
   let workspace;
@@ -509,6 +578,7 @@ function main() {
   }
 
   const wsDir = path.resolve(workspace);
+  const wsRealRoot = realpathSync(wsDir);
   const palettePath = path.join(wsDir, "palette.json");
   if (!existsSync(palettePath)) {
     process.stderr.write(
@@ -517,11 +587,20 @@ function main() {
     process.exit(1);
   }
 
-  const palette = JSON.parse(readFileSync(palettePath, "utf8"));
-  const moodboardPath = path.join(wsDir, "moodboard.png");
-  const moodboardUri = existsSync(moodboardPath)
-    ? `data:image/png;base64,${readFileSync(moodboardPath).toString("base64")}`
-    : "";
+  let palette;
+  let moodboardUri = "";
+  try {
+    palette = JSON.parse(readContainedWorkspaceBytes(wsRealRoot, palettePath).toString("utf8"));
+    const moodboardPath = path.join(wsDir, "moodboard.png");
+    if (existsSync(moodboardPath)) {
+      moodboardUri = `data:image/png;base64,${readContainedWorkspaceBytes(wsRealRoot, moodboardPath, true).toString("base64")}`;
+    }
+  } catch (err) {
+    process.stderr.write(
+      `build-studio input error: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
+    process.exit(1);
+  }
 
   const outPath = path.resolve(out ?? path.join(wsDir, "studio.html"));
   mkdirSync(path.dirname(outPath), { recursive: true });
