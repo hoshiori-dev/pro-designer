@@ -30,8 +30,19 @@ const FORBIDDEN_EXTS = new Set([
   ".svelte",
   ".js",
   ".mjs",
+  ".cjs",
   ".ts",
+  ".mts",
+  ".cts",
 ]);
+
+function assertSafeCssVal(val, key) {
+  const s = String(val);
+  if (/[;{}\r\n]/.test(s)) {
+    throw new Error(`Unsafe character in CSS variable value for '${key}'.`);
+  }
+  return s;
+}
 
 function formatOklch(oklch) {
   return `oklch(${oklch.l} ${oklch.c} ${oklch.h})`;
@@ -44,13 +55,13 @@ function buildThemeCss(palette) {
   ];
   for (const [role, data] of Object.entries(palette.roles)) {
     const kebab = role.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-    lines.push(`  --pds-${kebab}: ${data.srgbHex};`);
+    lines.push(`  --pds-${kebab}: ${assertSafeCssVal(data.srgbHex, kebab)};`);
   }
   for (const [group, stops] of Object.entries(palette.tonalScales ?? {})) {
     if (group === "curveParams" || typeof stops !== "object" || !stops) continue;
     const gKebab = group.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
     for (const [stop, val] of Object.entries(stops)) {
-      lines.push(`  --pds-${gKebab}-${stop}: ${val};`);
+      lines.push(`  --pds-${gKebab}-${stop}: ${assertSafeCssVal(val, `${gKebab}-${stop}`)};`);
     }
   }
   lines.push("}", "", "@supports (color: oklch(0 0 0)) {", "  :root {");
@@ -61,12 +72,14 @@ function buildThemeCss(palette) {
   lines.push("  }", "}");
 
   if (palette.polarity === "dual" && palette.alternateRoles) {
-    lines.push("", '[data-theme="dark"] {');
+    const isPrimaryLight = (palette.roles?.canvas?.oklch?.l ?? 0.95) >= 0.55;
+    const altAttr = isPrimaryLight ? '[data-theme="dark"]' : '[data-theme="light"]';
+    lines.push("", `${altAttr} {`);
     for (const [role, data] of Object.entries(palette.alternateRoles)) {
       const kebab = role.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-      lines.push(`  --pds-${kebab}: ${data.srgbHex};`);
+      lines.push(`  --pds-${kebab}: ${assertSafeCssVal(data.srgbHex, kebab)};`);
     }
-    lines.push("}", "", "@supports (color: oklch(0 0 0)) {", '  [data-theme="dark"] {');
+    lines.push("}", "", "@supports (color: oklch(0 0 0)) {", `  ${altAttr} {`);
     for (const [role, data] of Object.entries(palette.alternateRoles)) {
       const kebab = role.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
       lines.push(`    --pds-${kebab}: ${formatOklch(data.oklch)};`);
@@ -77,12 +90,30 @@ function buildThemeCss(palette) {
   return `${lines.join("\n")}\n`;
 }
 
-function demoteHeadings(markdown) {
-  return markdown
-    .split(/\r?\n/)
-    .map((line) => (/^#{1,4}\s/.test(line) ? `##${line}` : line))
-    .join("\n")
-    .trim();
+function sanitizeDecisionsMarkdown(markdown) {
+  let inFence = false;
+  const sanitizedLines = [];
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine
+      .replaceAll("_cases_sandbox", "case-probe")
+      .replaceAll("_references", "reference-study");
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      if (!inFence && /^```(?:yaml|yml)\b/i.test(trimmed)) {
+        sanitizedLines.push("```text");
+      } else {
+        sanitizedLines.push(line);
+      }
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence && /^#{1,4}\s/.test(line)) {
+      sanitizedLines.push(`##${line}`);
+    } else {
+      sanitizedLines.push(line);
+    }
+  }
+  return sanitizedLines.join("\n").trim();
 }
 
 function formatYamlScale(indent, entries) {
@@ -116,16 +147,19 @@ function buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec) {
     .join("\n");
 
   const bodyDecisions = decisionsText.trim()
-    ? demoteHeadings(decisionsText)
-    : "Distilled from .pro-designer/workspace/aesthetic-decisions.md.";
+    ? sanitizeDecisionsMarkdown(decisionsText)
+    : "Distilled from workspace aesthetic decisions.";
 
   const specAnchor = hasPaletteSpec
     ? "- Palette Spec Card: `@visuals/palette-spec.png`"
     : "- Palette Spec Card: `visuals/palette-spec.png` (pending `render-palette-card.mjs` export)";
 
+  const isPrimaryLight = (r.canvas?.oklch?.l ?? 0.95) >= 0.55;
+  const lightRoles = isPrimaryLight ? r : palette.alternateRoles;
+  const darkRoles = isPrimaryLight ? palette.alternateRoles : r;
   const dualBlock =
     palette.polarity === "dual" && palette.alternateRoles
-      ? `  light:\n${formatRoleBlock(4, r)}\n  dark:\n${formatRoleBlock(4, palette.alternateRoles)}\n`
+      ? `  light:\n${formatRoleBlock(4, lightRoles)}\n  dark:\n${formatRoleBlock(4, darkRoles)}\n`
       : "";
 
   const cp = palette.tonalScales?.curveParams ?? { chromaPeakL: 0.62, hueShiftDeg: 4 };
@@ -134,8 +168,8 @@ function buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec) {
 
   return `---
 version: alpha
-name: "${themeName}"
-description: "Portable Oklch design system compiled by Pro Designer (${palette.polarity} polarity)."
+name: ${JSON.stringify(themeName)}
+description: ${JSON.stringify(`Portable Oklch design system compiled by Pro Designer (${palette.polarity} polarity).`)}
 omitted:
   - section: voice
     reason: "Visual and interaction theme package; product copy voice is set per host app."
@@ -268,20 +302,20 @@ Honor \`prefers-reduced-motion: reduce\` across interactive transitions and emer
 function verifyDesignMdStructure(designMdPath, errors) {
   if (!existsSync(designMdPath)) return;
   const text = readFileSync(designMdPath, "utf8");
-  if (!text.startsWith("---\n")) {
+  if (!/^---\r?\n/.test(text)) {
     errors.push("DESIGN.md must begin with YAML frontmatter ('---') per Google Labs spec.");
   }
-  const canonicalOrder = [
-    "overview",
-    "colors",
-    "typography",
-    "layout",
-    "elevation & depth",
-    "shapes",
-    "motion & micro-interaction",
-    "voice & content strategy",
-    "components",
-    "do's and don'ts",
+  const canonicalAliases = [
+    ["overview", "brand & style"],
+    ["colors"],
+    ["typography"],
+    ["layout", "layout & spacing"],
+    ["elevation & depth", "elevation"],
+    ["shapes"],
+    ["motion & micro-interaction", "motion & micro-interactions", "motion"],
+    ["voice & content strategy"],
+    ["components"],
+    ["do's and don'ts", "dos and donts"],
   ];
   const seen = new Set();
   let lastIdx = -1;
@@ -300,7 +334,7 @@ function verifyDesignMdStructure(designMdPath, errors) {
       continue;
     }
     seen.add(heading);
-    const idx = canonicalOrder.indexOf(heading);
+    const idx = canonicalAliases.findIndex((aliases) => aliases.includes(heading));
     if (idx !== -1) {
       if (idx < lastIdx) {
         errors.push(`DESIGN.md section '## ${m[1]}' is out of canonical section order.`);
@@ -309,9 +343,10 @@ function verifyDesignMdStructure(designMdPath, errors) {
       }
     }
   }
-  for (const req of ["overview", "colors", "do's and don'ts"]) {
-    if (!seen.has(req)) {
-      errors.push(`DESIGN.md missing required canonical section '${req}'.`);
+  for (const reqIdx of [0, 1, 9]) {
+    const aliases = canonicalAliases[reqIdx];
+    if (!aliases.some((a) => seen.has(a))) {
+      errors.push(`DESIGN.md missing required canonical section '${aliases[0]}'.`);
     }
   }
 }
@@ -320,6 +355,10 @@ function scanForLeakage(dir, rootDir, errors) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
     const rel = path.relative(rootDir, abs);
+    if (entry.isSymbolicLink()) {
+      errors.push(`Forbidden symlink inside Theme Skill: ${rel}`);
+      continue;
+    }
     if (entry.isDirectory()) {
       if (
         entry.name === "_cases_sandbox" ||
@@ -368,7 +407,50 @@ function verifyThemeDir(themeDir, requireSkillMd) {
   }
   scanForLeakage(themeDir, themeDir, errors);
   verifyDesignMdStructure(path.join(themeDir, "DESIGN.md"), errors);
+
+  const palJsonPath = path.join(themeDir, "tokens", "palette.json");
+  if (existsSync(palJsonPath)) {
+    try {
+      const p = JSON.parse(readFileSync(palJsonPath, "utf8"));
+      for (const rk of ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"]) {
+        if (!p?.roles?.[rk]?.oklch) {
+          errors.push(`tokens/palette.json missing role '${rk}.oklch'.`);
+        }
+      }
+    } catch (err) {
+      errors.push(
+        `tokens/palette.json invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  if (requireSkillMd) {
+    const skillMdPath = path.join(themeDir, "SKILL.md");
+    if (existsSync(skillMdPath)) {
+      const sText = readFileSync(skillMdPath, "utf8");
+      const lineCount = sText.split(/\r?\n/).length;
+      if (lineCount > 120) {
+        errors.push(`Compiled Theme SKILL.md has ${lineCount} lines (router budget <= 120 lines).`);
+      }
+      if (
+        !/^---\r?\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:\s*\S+[\s\S]*?\r?\n---/.test(sText)
+      ) {
+        errors.push(
+          "Compiled Theme SKILL.md must declare YAML frontmatter 'name' and 'description'.",
+        );
+      }
+    }
+  }
   return errors;
+}
+
+function takeFlagValue(args, idx, flag) {
+  const val = args[idx];
+  if (!val || val.startsWith("--")) {
+    process.stderr.write(`Usage error: ${flag} requires a value.\n`);
+    process.exit(2);
+  }
+  return val;
 }
 
 function main() {
@@ -385,19 +467,28 @@ function main() {
       process.stdout.write(HELP_TEXT);
       process.exit(0);
     } else if (arg === "--workspace") {
-      workspace = args[++i];
+      workspace = takeFlagValue(args, ++i, "--workspace");
     } else if (arg === "--out") {
-      out = args[++i];
+      out = takeFlagValue(args, ++i, "--out");
     } else if (arg === "--name") {
-      name = args[++i];
+      name = takeFlagValue(args, ++i, "--name");
     } else if (arg === "--verify-only") {
       verifyOnly = true;
     } else if (arg === "--dir") {
-      dir = args[++i];
+      dir = takeFlagValue(args, ++i, "--dir");
     } else {
       process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
       process.exit(2);
     }
+  }
+
+  if (verifyOnly && (workspace || out || name)) {
+    process.stderr.write("Usage error: --verify-only accepts only --dir.\n");
+    process.exit(2);
+  }
+  if (!verifyOnly && dir) {
+    process.stderr.write("Usage error: --dir requires --verify-only.\n");
+    process.exit(2);
   }
 
   if (verifyOnly) {

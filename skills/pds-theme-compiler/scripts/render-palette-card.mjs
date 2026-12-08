@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,15 +23,72 @@ Example:
 `;
 
 function escapeHtml(s) {
-  return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function safeCssColor(val, fallback = "#262b38") {
+  const s = String(val ?? "").trim();
+  if (/^#[0-9A-Fa-f]{6}$/.test(s)) return s;
+  if (/^oklch\(\s*[0-9.]+%?\s+[0-9.]+\s+[-+]?[0-9.]+\s*\)$/.test(s)) return s;
+  return fallback;
+}
+
+function sanitizeCardPalette(rawPalette) {
+  if (!rawPalette?.roles) throw new Error("palette.json missing 'roles'.");
+  const out = {
+    polarity: String(rawPalette.polarity ?? "single"),
+    roles: {},
+    tonalScales: { primaryAccent: {}, neutral: {} },
+    contrastAudit: {
+      inkOnCanvas: {
+        apcaLc: Number(rawPalette.contrastAudit?.inkOnCanvas?.apcaLc ?? 0),
+        wcagRatio: Number(rawPalette.contrastAudit?.inkOnCanvas?.wcagRatio ?? 1),
+      },
+      accentOnCanvas: {
+        apcaLc: Number(rawPalette.contrastAudit?.accentOnCanvas?.apcaLc ?? 0),
+        wcagRatio: Number(rawPalette.contrastAudit?.accentOnCanvas?.wcagRatio ?? 1),
+      },
+    },
+  };
+  for (const k of ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"]) {
+    const r = rawPalette.roles[k];
+    if (!r?.oklch) throw new Error(`palette.json missing roles.${k}.oklch`);
+    const l = Number(r.oklch.l);
+    const c = Number(r.oklch.c);
+    const h = Number(r.oklch.h);
+    const w = Number(r.weight ?? 0.1);
+    if (![l, c, h, w].every(Number.isFinite)) {
+      throw new Error(`Invalid numeric fields in roles.${k}`);
+    }
+    const anchor = r.anchor
+      ? {
+          x: Math.max(0, Math.min(1, Number(r.anchor.x ?? 0.5) || 0.5)),
+          y: Math.max(0, Math.min(1, Number(r.anchor.y ?? 0.5) || 0.5)),
+        }
+      : null;
+    out.roles[k] = {
+      weight: w,
+      oklch: { l, c, h },
+      srgbHex: safeCssColor(r.srgbHex),
+      srgbClipped: Boolean(r.srgbClipped),
+      anchor,
+    };
+  }
+  for (const group of ["primaryAccent", "neutral"]) {
+    for (const [stop, col] of Object.entries(rawPalette.tonalScales?.[group] ?? {})) {
+      out.tonalScales[group][String(stop)] = safeCssColor(col);
+    }
+  }
+  return out;
 }
 
 async function loadPlaywright() {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
-  try {
-    const m = unwrap(await import("playwright"));
-    if (m) return m;
-  } catch {}
   const tryReq = async (base) => {
     try {
       const req = createRequire(base);
@@ -37,16 +101,33 @@ async function loadPlaywright() {
     } catch {}
     return null;
   };
-  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
-  if (cwdHit) return cwdHit;
+  const explicit = (process.env.PDS_PLAYWRIGHT_PATH ?? "").trim();
+  if (explicit) {
+    const hit = await tryReq(explicit);
+    if (hit) return hit;
+  }
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const pluginData = (process.env.PLUGIN_DATA ?? "").trim();
+  if (pluginData && pluginData !== "$" + "{PLUGIN_DATA}") {
+    const hit = await tryReq(path.join(pluginData, "package.json"));
+    if (hit) return hit;
+  }
   for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
     const hit = await tryReq(path.join(dir, "_"));
     if (hit) return hit;
   }
+  if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+    if (cwdHit) return cwdHit;
+  }
   return null;
 }
 
-function buildCardHtml(palette, moodboardUri) {
+function buildCardHtml(rawPalette, moodboardUri) {
+  const palette = sanitizeCardPalette(rawPalette);
   const roleKeys = ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"];
   const c = palette.roles.canvas.srgbHex;
   const s = palette.roles.surface.srgbHex;
@@ -158,6 +239,39 @@ function buildCardHtml(palette, moodboardUri) {
 `;
 }
 
+function readValidatedMoodboardUri(resolvedPalette, moodboardRef) {
+  const paletteDir = path.dirname(resolvedPalette);
+  const candidate = moodboardRef
+    ? path.resolve(paletteDir, moodboardRef)
+    : path.resolve(paletteDir, "moodboard.png");
+  if (!existsSync(candidate)) return "";
+
+  const allowedRoot = realpathSync(path.dirname(paletteDir));
+  const lst = lstatSync(candidate);
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    throw new Error(`Refusing unsafe moodboardRef (symlink or non-file): ${candidate}`);
+  }
+  const realCandidate = realpathSync(candidate);
+  if (realCandidate !== allowedRoot && !realCandidate.startsWith(`${allowedRoot}${path.sep}`)) {
+    throw new Error(`Refusing out-of-workspace moodboardRef: ${moodboardRef}`);
+  }
+  const buf = readFileSync(realCandidate);
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (buf.length < 8 || sig.some((b, i) => buf[i] !== b)) {
+    throw new Error(`moodboardRef must point to a valid PNG file: ${realCandidate}`);
+  }
+  return `data:image/png;base64,${buf.toString("base64")}`;
+}
+
+function takeFlagValue(args, idx, flag) {
+  const val = args[idx];
+  if (!val || val.startsWith("--")) {
+    process.stderr.write(`Usage error: ${flag} requires a value.\n`);
+    process.exit(2);
+  }
+  return val;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   let palettePath;
@@ -170,11 +284,11 @@ async function main() {
       process.stdout.write(HELP_TEXT);
       process.exit(0);
     } else if (arg === "--palette") {
-      palettePath = args[++i];
+      palettePath = takeFlagValue(args, ++i, "--palette");
     } else if (arg === "--out") {
-      outPng = args[++i];
+      outPng = takeFlagValue(args, ++i, "--out");
     } else if (arg === "--emit-html") {
-      emitHtml = args[++i];
+      emitHtml = takeFlagValue(args, ++i, "--emit-html");
     } else {
       process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
       process.exit(2);
@@ -195,12 +309,7 @@ async function main() {
   }
 
   const palette = JSON.parse(readFileSync(resolvedPalette, "utf8"));
-  const moodboardCandidate = palette.moodboardRef
-    ? path.resolve(path.dirname(resolvedPalette), palette.moodboardRef)
-    : path.resolve(path.dirname(resolvedPalette), "moodboard.png");
-  const moodboardUri = existsSync(moodboardCandidate)
-    ? `data:image/png;base64,${readFileSync(moodboardCandidate).toString("base64")}`
-    : "";
+  const moodboardUri = readValidatedMoodboardUri(resolvedPalette, palette.moodboardRef);
 
   const html = buildCardHtml(palette, moodboardUri);
   if (emitHtml) {
@@ -226,8 +335,15 @@ async function main() {
   mkdirSync(path.dirname(resolvedOut), { recursive: true });
   const browser = await playwright.chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
-    await page.setContent(html, { waitUntil: "networkidle" });
+    const page = await browser.newPage({
+      viewport: { width: 1920, height: 1080 },
+      javaScriptEnabled: false,
+    });
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      return url.startsWith("data:") || url === "about:blank" ? route.continue() : route.abort();
+    });
+    await page.setContent(html, { waitUntil: "load" });
     await page.screenshot({ path: resolvedOut, type: "png" });
   } finally {
     await browser.close();
@@ -238,4 +354,9 @@ async function main() {
   );
 }
 
-main();
+main().catch((err) => {
+  process.stderr.write(
+    `render-palette-card failed: ${err instanceof Error ? err.message : String(err)}\n`,
+  );
+  process.exit(1);
+});
