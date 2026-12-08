@@ -603,6 +603,16 @@ function main() {
   }
 
   const outPath = path.resolve(out ?? path.join(wsDir, "studio.html"));
+  try {
+    if (lstatSync(outPath).isSymbolicLink()) {
+      process.stderr.write(`Refusing to overwrite symlink output target: ${outPath}\n`);
+      process.exit(1);
+    }
+  } catch (err) {
+    if (!(err && typeof err === "object" && "code" in err && err.code === "ENOENT")) {
+      throw err;
+    }
+  }
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, buildStudioHtml(palette, moodboardUri));
   process.stdout.write(

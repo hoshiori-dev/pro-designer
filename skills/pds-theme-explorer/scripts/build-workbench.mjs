@@ -1,5 +1,13 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 const HELP_TEXT = `Usage:
@@ -71,41 +79,87 @@ function main() {
   }
 
   const wsDir = path.resolve(workspace);
+  const wsRealRoot = realpathSync(wsDir);
   const outPath = path.resolve(out ?? path.join(wsDir, "workbench.html"));
   const outDir = path.dirname(outPath);
   const palettePath = path.join(wsDir, "palette.json");
   const decisionsPath = path.join(wsDir, "aesthetic-decisions.md");
   const sandboxDir = path.join(wsDir, "_cases_sandbox");
 
-  const palette = existsSync(palettePath) ? JSON.parse(readFileSync(palettePath, "utf8")) : null;
-  const decisionsText = existsSync(decisionsPath) ? readFileSync(decisionsPath, "utf8") : "";
+  const assertSafeWsFile = (p) => {
+    const lst = lstatSync(p);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file workspace asset: ${p}`);
+    }
+    const real = realpathSync(p);
+    if (real !== wsRealRoot && !real.startsWith(`${wsRealRoot}${path.sep}`)) {
+      throw new Error(`Refusing workspace asset outside ${wsRealRoot}: ${p}`);
+    }
+    return real;
+  };
+
+  let palette = null;
+  let decisionsText = "";
   const cases = [];
 
-  if (existsSync(sandboxDir)) {
-    for (const entry of readdirSync(sandboxDir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
-      if (!entry.isDirectory()) continue;
-      const caseDir = path.join(sandboxDir, entry.name);
-      const files = readdirSync(caseDir).sort();
-      const preview =
-        files.find((f) => f === "index.html") ??
-        files.find((f) => f.endsWith(".html")) ??
-        files.find((f) => /\.(png|jpe?g|webp|svg)$/i.test(f)) ??
-        files.find((f) => /\.(mp4|webm)$/i.test(f)) ??
-        files[0] ??
-        "";
-      const previewAbs = preview ? path.join(caseDir, preview) : "";
-      const previewRel = previewAbs ? toPosixRel(outDir, previewAbs) : "";
-      cases.push({
-        id: entry.name,
-        previewRel,
-        isImage: /\.(png|jpe?g|webp|svg)$/i.test(preview),
-        isHtml: preview.endsWith(".html"),
-        isVideo: /\.(mp4|webm)$/i.test(preview),
-        files,
-      });
+  try {
+    try {
+      if (lstatSync(outPath).isSymbolicLink()) {
+        throw new Error(`Refusing to overwrite symlink output target: ${outPath}`);
+      }
+    } catch (err) {
+      if (!(err && typeof err === "object" && "code" in err && err.code === "ENOENT")) {
+        throw err;
+      }
     }
+    if (existsSync(palettePath)) {
+      palette = JSON.parse(readFileSync(assertSafeWsFile(palettePath), "utf8"));
+    }
+    if (existsSync(decisionsPath)) {
+      decisionsText = readFileSync(assertSafeWsFile(decisionsPath), "utf8");
+    }
+    if (existsSync(sandboxDir)) {
+      const sbLst = lstatSync(sandboxDir);
+      if (sbLst.isSymbolicLink() || !sbLst.isDirectory()) {
+        throw new Error(`Refusing symlink _cases_sandbox: ${sandboxDir}`);
+      }
+      for (const entry of readdirSync(sandboxDir, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      )) {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        const caseDir = path.join(sandboxDir, entry.name);
+        const caseReal = realpathSync(caseDir);
+        if (!caseReal.startsWith(`${wsRealRoot}${path.sep}`)) {
+          throw new Error(`Refusing out-of-workspace case directory: ${caseDir}`);
+        }
+        const files = readdirSync(caseDir, { withFileTypes: true })
+          .filter((f) => f.isFile() && !f.isSymbolicLink())
+          .map((f) => f.name)
+          .sort();
+        const preview =
+          files.find((f) => f === "index.html") ??
+          files.find((f) => f.endsWith(".html")) ??
+          files.find((f) => /\.(png|jpe?g|webp|svg)$/i.test(f)) ??
+          files.find((f) => /\.(mp4|webm)$/i.test(f)) ??
+          files[0] ??
+          "";
+        const previewAbs = preview ? path.join(caseDir, preview) : "";
+        const previewRel = previewAbs ? toPosixRel(outDir, previewAbs) : "";
+        cases.push({
+          id: entry.name,
+          previewRel,
+          isImage: /\.(png|jpe?g|webp|svg)$/i.test(preview),
+          isHtml: preview.endsWith(".html"),
+          isVideo: /\.(mp4|webm)$/i.test(preview),
+          files,
+        });
+      }
+    }
+  } catch (err) {
+    process.stderr.write(
+      `build-workbench error: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
+    process.exit(1);
   }
 
   const swatchesHtml = palette?.roles
