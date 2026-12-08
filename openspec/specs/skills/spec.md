@@ -8,7 +8,7 @@ Defines shared invariants across all shipped skills under `skills/<name>/` in `p
 
 ### Requirement: Portable Skill Structure and Budgets
 
-Every shipped skill directory under `skills/<name>/` SHALL contain a `SKILL.md` with YAML frontmatter matching its directory name (`^[a-z0-9]+(-[a-z0-9]+)*$`, `<= 64` chars), no nested `README.md`, body length `<= 500` lines, per-skill `description <= 450` chars, combined catalog `description <= 2,500` chars, and explicit `Not for ...` sibling boundaries.
+Every shipped skill directory under `skills/<name>/` SHALL contain a `SKILL.md` with YAML frontmatter matching its directory name (`^[a-z0-9]+(-[a-z0-9]+)*$`, `<= 64` chars), no nested `README.md`, body length `<= 500` lines, per-skill `description <= 600` chars, combined catalog `description <= 5,000` chars, and explicit `Not for ...` sibling boundaries.
 
 #### Scenario: Skill validation enforces isolation and budgets
 

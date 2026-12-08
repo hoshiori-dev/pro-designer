@@ -12,7 +12,7 @@ Last run: 2026-12-08
 
 1. **Broken routes or stale commands:** verify `just check-harness` passes and every command named in `.agents/knowledge/` matches `justfile`.
 2. **Dead rules:** check if any rule in `AGENTS.md` or `.agents/knowledge/` protects against a defect that Biome, TypeScript, `validate-plugin.ts`, or `betterleaks` already enforces deterministically; remove prose duplicates.
-3. **Budget bloat:** check `AGENTS.md` stays `<= 120` lines and each shipped `SKILL.md` stays `<= 500` lines with combined descriptions `<= 2,500` chars.
+3. **Budget bloat:** check `AGENTS.md` stays `<= 120` lines and each shipped `SKILL.md` stays `<= 500` lines with combined descriptions `<= 5,000` chars.
 4. **Deferred adapters check:** confirm whether the portable Agent Plugins v1.0.0 floor still suffices for target clients or whether client adapters should be enabled.
 
 ## Premise Review Checklist

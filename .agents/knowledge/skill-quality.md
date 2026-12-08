@@ -12,8 +12,8 @@ Read this when authoring, reviewing, pruning, or evaluating shipped skills under
 ## Budgets, Boundaries & Layout
 
 - **Description caps (enforced by `scripts/validate-plugin.ts`):**
-  - Per shipped skill `description`: `<= 450` characters.
-  - Combined `description` across all `skills/*/SKILL.md`: `<= 2,500` characters.
+  - Per shipped skill `description`: `<= 600` characters.
+  - Combined `description` across all `skills/*/SKILL.md`: `<= 5,000` characters.
   - Open in third person, front-load domain nouns/verbs, and end with explicit `Not for ...` sibling boundaries so neighboring skills never steal triggers.
 - **Body & progressive disclosure:**
   - `SKILL.md` must stay `<= 500` lines; keep common rules inline and split bulky low-frequency branches into `references/` behind explicit conditional pointers (`Read references/X.md when Y`).

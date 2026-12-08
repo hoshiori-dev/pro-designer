@@ -6,8 +6,8 @@ import { extractRelativeLinks, parseSkillFrontmatter } from "./lib/frontmatter.t
 import { parseZip } from "./lib/zip.ts";
 
 const MAX_SKILL_LINES = 500;
-const MAX_SKILL_DESC_CHARS = 450;
-const MAX_COMBINED_DESC_CHARS = 2500;
+const MAX_SKILL_DESC_CHARS = 600;
+const MAX_COMBINED_DESC_CHARS = 5000;
 const MAX_COMPATIBILITY_CHARS = 500;
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
