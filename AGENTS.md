@@ -19,10 +19,17 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 
 ## When To Read What
 
-| Situation                                                        | Read                                                                     |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Configuring tools, credentials, or read-only control-plane files | [.agents/knowledge/environment.md](.agents/knowledge/environment.md)     |
-| Authoring, pruning, or evaluating shipped or internal skills     | [.agents/knowledge/skill-quality.md](.agents/knowledge/skill-quality.md) |
+| Situation                                                               | Read                                                                     |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Configuring tools, credentials, or read-only control-plane files        | [.agents/knowledge/environment.md](.agents/knowledge/environment.md)     |
+| Authoring, pruning, or evaluating shipped or internal skills            | [.agents/knowledge/skill-quality.md](.agents/knowledge/skill-quality.md) |
+| Verifying changes, debugging checks, or checking MCP/script smoke rules | [.agents/knowledge/verification.md](.agents/knowledge/verification.md)   |
+
+## Validation
+
+- Fast check (<10s): `just check-fast`
+- Full check: `just check`
+- Single test file: `just test-one <file>`
 
 ## Keep In Sync
 
