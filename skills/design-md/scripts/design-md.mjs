@@ -51,9 +51,56 @@ const ALLOWED_COMPONENT_PROPS = new Set([
   "width",
 ]);
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
 function round(n, digits = 2) {
   const f = 10 ** digits;
   return Math.round(n * f) / f;
+}
+
+function findClosingQuote(s, q) {
+  for (let i = 1; i < s.length; i++) {
+    if (q === '"' && s[i] === '"' && s[i - 1] !== "\\") return i;
+    if (q === "'") {
+      if (s[i] === "'") {
+        if (s[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function splitInlineArray(inner) {
+  const items = [];
+  let cur = "";
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === "'" && !inDouble) {
+      if (inSingle && inner[i + 1] === "'") {
+        cur += "''";
+        i++;
+        continue;
+      }
+      inSingle = !inSingle;
+      cur += ch;
+    } else if (ch === '"' && !inSingle && inner[i - 1] !== "\\") {
+      inDouble = !inDouble;
+      cur += ch;
+    } else if (ch === "," && !inSingle && !inDouble) {
+      items.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() || items.length > 0) items.push(cur);
+  return items;
 }
 
 function stripYamlComment(line) {
@@ -73,11 +120,12 @@ function stripYamlComment(line) {
 function parseScalar(raw) {
   const s = raw.trim();
   if (!s) return "";
-  if (
-    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
-    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
-  ) {
-    return s.slice(1, -1);
+  if ((s.startsWith('"') || s.startsWith("'")) && s.length >= 2) {
+    const closeIdx = findClosingQuote(s, s[0]);
+    if (closeIdx === s.length - 1) {
+      const inner = s.slice(1, -1);
+      return s[0] === "'" ? inner.replaceAll("''", "'") : inner.replaceAll('\\"', '"');
+    }
   }
   if (s === "true") return true;
   if (s === "false") return false;
@@ -86,7 +134,7 @@ function parseScalar(raw) {
   if (s.startsWith("[") && s.endsWith("]")) {
     const inner = s.slice(1, -1).trim();
     if (!inner) return [];
-    return inner.split(",").map((part) => parseScalar(part));
+    return splitInlineArray(inner).map((part) => parseScalar(part));
   }
   return s;
 }
@@ -104,27 +152,88 @@ function splitKeyValue(text) {
       !inDouble &&
       (i + 1 === text.length || text[i + 1] === " ")
     ) {
-      return [parseScalar(text.slice(0, i)).toString(), text.slice(i + 1).trim()];
+      const key = parseScalar(text.slice(0, i)).toString();
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new Error(`Forbidden YAML key '${key}' is not allowed.`);
+      }
+      return [key, text.slice(i + 1).trim()];
     }
   }
   return null;
 }
 
-function parseYamlBlock(yamlText) {
+function parseYamlBlock(yamlText, unquotedHexErrors = []) {
   const rawLines = yamlText.split(/\r?\n/);
   const tokens = [];
   for (let i = 0; i < rawLines.length; i++) {
-    const clean = stripYamlComment(rawLines[i]).replace(/\s+$/, "");
+    const rawLine = rawLines[i];
+    const trimmedRaw = rawLine.trim();
+    if (!trimmedRaw || trimmedRaw.startsWith("#")) continue;
+
+    const rawIndent = rawLine.match(/^ */)[0].length;
+    const rawKv = splitKeyValue(rawLine.slice(rawIndent));
+    if (rawKv) {
+      const [k, rv] = rawKv;
+      const hexMatch = /^(#[0-9a-fA-F]{3,8})(?:\s|$)/.exec(rv.trim());
+      if (hexMatch) {
+        unquotedHexErrors.push({
+          key: k,
+          value: hexMatch[1],
+          lineNo: i + 1,
+        });
+      }
+      if (/^[|>][+-]?$/.test(rv)) {
+        const fold = rv.startsWith(">");
+        const chompStrip = rv.endsWith("-");
+        const blockLines = [];
+        let blockIndent = null;
+        while (i + 1 < rawLines.length) {
+          const next = rawLines[i + 1];
+          const nextTrim = next.trim();
+          const nextInd = next.match(/^ */)[0].length;
+          if (!nextTrim) {
+            blockLines.push("");
+            i++;
+            continue;
+          }
+          if (blockIndent === null) {
+            if (nextInd <= rawIndent) break;
+            blockIndent = nextInd;
+          } else if (nextInd < blockIndent) {
+            break;
+          }
+          blockLines.push(next.slice(blockIndent));
+          i++;
+        }
+        while (chompStrip && blockLines.length > 0 && blockLines[blockLines.length - 1] === "") {
+          blockLines.pop();
+        }
+        const joined = fold
+          ? blockLines
+              .map((l) => l.trim())
+              .filter(Boolean)
+              .join(" ")
+          : blockLines.join("\n");
+        tokens.push({
+          indent: rawIndent,
+          text: `${JSON.stringify(k)}: ${JSON.stringify(joined)}`,
+          lineNo: i + 1,
+        });
+        continue;
+      }
+    }
+
+    const clean = stripYamlComment(rawLine).replace(/\s+$/, "");
     if (!clean.trim()) continue;
     const indent = clean.match(/^ */)[0].length;
     tokens.push({ indent, text: clean.slice(indent), lineNo: i + 1 });
   }
-  if (tokens.length === 0) return {};
+  if (tokens.length === 0) return Object.create(null);
 
   let idx = 0;
   function parseNode(minIndent, depth) {
     if (depth > 22) throw new Error("YAML nesting exceeds maximum supported depth (20 levels).");
-    if (idx >= tokens.length) return {};
+    if (idx >= tokens.length) return Object.create(null);
     if (tokens[idx].text.startsWith("- ") || tokens[idx].text === "-") {
       const list = [];
       const listIndent = tokens[idx].indent;
@@ -145,13 +254,13 @@ function parseYamlBlock(yamlText) {
         }
         const kv = splitKeyValue(rest);
         if (kv) {
-          const obj = {};
+          const obj = Object.create(null);
           const [k, v] = kv;
           obj[k] = v
             ? parseScalar(v)
             : idx < tokens.length && tokens[idx].indent > listIndent
               ? parseNode(listIndent + 2, depth + 1)
-              : {};
+              : Object.create(null);
           if (idx < tokens.length && tokens[idx].indent > listIndent) {
             Object.assign(obj, parseMap(tokens[idx].indent, depth + 1));
           }
@@ -166,7 +275,7 @@ function parseYamlBlock(yamlText) {
   }
 
   function parseMap(expectedIndent, depth) {
-    const obj = {};
+    const obj = Object.create(null);
     while (idx < tokens.length && tokens[idx].indent >= expectedIndent) {
       const tok = tokens[idx];
       if (tok.indent > expectedIndent) {
@@ -181,10 +290,15 @@ function parseYamlBlock(yamlText) {
       idx++;
       if (valRaw !== "") {
         obj[key] = parseScalar(valRaw);
-      } else if (idx < tokens.length && tokens[idx].indent > expectedIndent) {
+      } else if (
+        idx < tokens.length &&
+        (tokens[idx].indent > expectedIndent ||
+          (tokens[idx].indent === expectedIndent &&
+            (tokens[idx].text.startsWith("- ") || tokens[idx].text === "-")))
+      ) {
         obj[key] = parseNode(tokens[idx].indent, depth + 1);
       } else {
-        obj[key] = {};
+        obj[key] = Object.create(null);
       }
     }
     return obj;
@@ -285,7 +399,7 @@ function parseColorToLinear(value) {
     const b = Number.parseInt(full.slice(5, 7), 16) / 255;
     return [srgbToLin(r), srgbToLin(g), srgbToLin(b)];
   }
-  const rgbMatch = /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/.exec(s);
+  const rgbMatch = /^rgba?\(\s*([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)(?:\s*,\s*|\s+)([0-9.]+)/.exec(s);
   if (rgbMatch) {
     return [
       srgbToLin(Number(rgbMatch[1]) / 255),
@@ -293,7 +407,7 @@ function parseColorToLinear(value) {
       srgbToLin(Number(rgbMatch[3]) / 255),
     ];
   }
-  const oklchMatch = /^oklch\(\s*([0-9.]+)(%?)\s+([0-9.]+)\s+([0-9.]+)/.exec(s);
+  const oklchMatch = /^oklch\(\s*([0-9.]+)(%?)\s+([0-9.]+)\s+([-+]?[0-9.]+)/.exec(s);
   if (oklchMatch) {
     const L = oklchMatch[2] === "%" ? Number(oklchMatch[1]) / 100 : Number(oklchMatch[1]);
     const C = Number(oklchMatch[3]);
@@ -319,17 +433,41 @@ function wcagRatio(lin1, lin2) {
   return round((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), 2);
 }
 
-function flattenLeaves(obj, prefix = [], out = [], seenCssNames = new Map(), collisions = []) {
+function flattenLeaves(
+  obj,
+  prefix = [],
+  out = [],
+  seenCssNames = new Map(),
+  collisions = [],
+  emptyGroups = [],
+  forbiddenPaths = [],
+) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
-  for (const [k, v] of Object.entries(obj)) {
+  const keys = Object.keys(obj);
+  if (keys.length === 0) {
+    emptyGroups.push(prefix.join("."));
+    return out;
+  }
+  for (const k of keys) {
+    if (k.split(".").some((seg) => FORBIDDEN_KEYS.has(seg))) {
+      forbiddenPaths.push([...prefix, k].join("."));
+      continue;
+    }
+    const v = obj[k];
     const nextPath = [...prefix, k];
     if (v && typeof v === "object" && !Array.isArray(v)) {
-      if (prefix[0] === "typography" && ("fontFamily" in v || "fontSize" in v)) {
+      if (
+        prefix[0] === "typography" &&
+        (Object.hasOwn(v, "fontFamily") || Object.hasOwn(v, "fontSize"))
+      ) {
         out.push({ path: nextPath.join("."), value: v, isCompositeTypography: true });
-      } else if (prefix[0] === "motion" && ("duration" in v || "timingFunction" in v)) {
+      } else if (
+        prefix[0] === "motion" &&
+        (Object.hasOwn(v, "duration") || Object.hasOwn(v, "timingFunction"))
+      ) {
         out.push({ path: nextPath.join("."), value: v, isCompositeMotion: true });
       } else {
-        flattenLeaves(v, nextPath, out, seenCssNames, collisions);
+        flattenLeaves(v, nextPath, out, seenCssNames, collisions, emptyGroups, forbiddenPaths);
       }
     } else {
       const dotPath = nextPath.join(".");
@@ -348,7 +486,8 @@ function flattenLeaves(obj, prefix = [], out = [], seenCssNames = new Map(), col
 function getByDotPath(tree, dotPath) {
   let cur = tree;
   for (const seg of dotPath.split(".")) {
-    if (!cur || typeof cur !== "object" || !(seg in cur)) return undefined;
+    if (FORBIDDEN_KEYS.has(seg)) return undefined;
+    if (!cur || typeof cur !== "object" || !Object.hasOwn(cur, seg)) return undefined;
     cur = cur[seg];
   }
   return cur;
@@ -361,22 +500,31 @@ function lintDesignDocument(filePath, markdown) {
   };
 
   const { yamlBlocks, h2Headings, proseText } = parseDesignMarkdown(markdown);
-  const merged = {};
+  const merged = Object.create(null);
 
   for (const block of yamlBlocks) {
+    const unquotedHexErrors = [];
     let parsed;
     try {
-      parsed = parseYamlBlock(block.content);
+      parsed = parseYamlBlock(block.content, unquotedHexErrors);
     } catch (err) {
       add("error", "yaml-syntax", block.source, err instanceof Error ? err.message : String(err));
       continue;
+    }
+    for (const u of unquotedHexErrors) {
+      add(
+        "error",
+        "unquoted-hex-color",
+        u.key,
+        `Unquoted hex color '${u.value}' at line ${u.lineNo} is treated as a YAML comment; quote it like "${u.value}".`,
+      );
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       add("error", "yaml-root", block.source, "Top-level YAML must be a mapping object.");
       continue;
     }
     for (const [k, v] of Object.entries(parsed)) {
-      if (k in merged) {
+      if (Object.hasOwn(merged, k)) {
         add(
           "error",
           "duplicate-top-key",
@@ -408,27 +556,51 @@ function lintDesignDocument(filePath, markdown) {
 
   if (!omittedSet.has("colors")) {
     const colorsObj = merged.colors;
+    const isLeafVal = (v) => typeof v === "string" && v.trim().length > 0;
     const hasPrimary =
       colorsObj &&
       typeof colorsObj === "object" &&
-      ("primary" in colorsObj ||
-        Object.values(colorsObj).some((sub) => sub && typeof sub === "object" && "primary" in sub));
+      ((Object.hasOwn(colorsObj, "primary") && isLeafVal(colorsObj.primary)) ||
+        Object.values(colorsObj).some(
+          (sub) =>
+            sub &&
+            typeof sub === "object" &&
+            !Array.isArray(sub) &&
+            Object.hasOwn(sub, "primary") &&
+            isLeafVal(sub.primary),
+        ));
     if (!hasPrimary) {
       add(
         "error",
         "missing-primary-color",
         "colors.primary",
-        "colors must define at least a 'primary' token (at top level or inside a group) unless 'colors' is listed in omitted.",
+        "colors must define at least a 'primary' token (non-empty value at top level or inside a group) unless 'colors' is listed in omitted.",
       );
     }
   }
 
-  // Flatten and detect CSS name collisions in token groups
+  // Flatten and detect CSS name collisions, empty groups, and forbidden keys
   const flatTokens = [];
   for (const cat of ["colors", "typography", "rounded", "spacing", "motion"]) {
-    if (merged[cat] && typeof merged[cat] === "object") {
+    if (Object.hasOwn(merged, cat) && merged[cat] && typeof merged[cat] === "object") {
       const collisions = [];
-      flattenLeaves(merged[cat], [cat], flatTokens, new Map(), collisions);
+      const emptyGroups = [];
+      const forbiddenPaths = [];
+      flattenLeaves(
+        merged[cat],
+        [cat],
+        flatTokens,
+        new Map(),
+        collisions,
+        emptyGroups,
+        forbiddenPaths,
+      );
+      for (const fp of forbiddenPaths) {
+        add("error", "forbidden-token-key", fp, `Forbidden prototype key segment in '${fp}'.`);
+      }
+      for (const eg of emptyGroups) {
+        add("error", "empty-token-group", eg, `Token group '${eg}' has no defined token values.`);
+      }
       for (const c of collisions) {
         add(
           "error",
@@ -440,12 +612,16 @@ function lintDesignDocument(filePath, markdown) {
     }
   }
 
-  // Validate token references across all token values
-  const resolveRefValue = (rawVal, allowComposite, loc) => {
+  // Validate token references across all token values (with cycle protection)
+  const resolveRefValue = (rawVal, allowComposite, loc, visited = new Set()) => {
     if (typeof rawVal !== "string") return rawVal;
     const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(rawVal.trim());
     if (!m) return rawVal;
     const refPath = m[1];
+    if (visited.has(refPath)) {
+      add("error", "circular-token-ref", loc, `Circular token reference '{${refPath}}'.`);
+      return null;
+    }
     const target = getByDotPath(merged, refPath);
     if (target === undefined) {
       add("error", "broken-token-ref", loc, `Token reference '{${refPath}}' does not exist.`);
@@ -453,7 +629,8 @@ function lintDesignDocument(filePath, markdown) {
     }
     if (target && typeof target === "object") {
       const isCompositeType =
-        refPath.startsWith("typography.") && ("fontFamily" in target || "fontSize" in target);
+        refPath.startsWith("typography.") &&
+        (Object.hasOwn(target, "fontFamily") || Object.hasOwn(target, "fontSize"));
       if (!(allowComposite && isCompositeType)) {
         add(
           "error",
@@ -464,7 +641,12 @@ function lintDesignDocument(filePath, markdown) {
         return null;
       }
     }
-    return typeof target === "string" ? resolveRefValue(target, allowComposite, loc) : target;
+    if (typeof target === "string") {
+      const nextVisited = new Set(visited);
+      nextVisited.add(refPath);
+      return resolveRefValue(target, allowComposite, loc, nextVisited);
+    }
+    return target;
   };
 
   for (const tok of flatTokens) {
@@ -541,6 +723,7 @@ function lintDesignDocument(filePath, markdown) {
     const inner = match[1].trim();
     const refMatch = /^@(\/?[A-Za-z0-9._/-]+\.[A-Za-z0-9]+)(?:#([^\s]+))?$/.exec(inner);
     if (!refMatch) continue;
+    if (inner === "@google/design.md") continue;
     const relTarget = refMatch[1];
     const fragment = refMatch[2];
     if (relTarget.startsWith("/")) {
@@ -648,12 +831,43 @@ function diffDocuments(beforePath, beforeMd, afterPath, afterMd) {
   };
 }
 
-function resolveAllStrings(tree, value) {
-  if (typeof value !== "string") return value;
-  const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(value.trim());
-  if (!m) return value;
-  const target = getByDotPath(tree, m[1]);
-  return target === undefined ? value : resolveAllStrings(tree, target);
+function resolveAllStrings(tree, value, visited = new Set()) {
+  if (typeof value === "string") {
+    const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(value.trim());
+    if (!m) return value;
+    const refPath = m[1];
+    if (visited.has(refPath)) return value;
+    const target = getByDotPath(tree, refPath);
+    if (target === undefined) return value;
+    const nextVisited = new Set(visited);
+    nextVisited.add(refPath);
+    return resolveAllStrings(tree, target, nextVisited);
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const out = Object.create(null);
+    for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      out[k] = resolveAllStrings(tree, v, visited);
+    }
+    return out;
+  }
+  return value;
+}
+
+function sanitizeCssIdent(name) {
+  return name.replace(/[^A-Za-z0-9_-]+/g, "-");
+}
+
+function assertSafeCssValue(val, key) {
+  const s = String(val);
+  if (/[;{}\r\n]/.test(s)) {
+    throw new Error(`Unsafe character in exported CSS value for '${key}'.`);
+  }
+  return s;
+}
+
+function kebabKey(k) {
+  return k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 }
 
 function exportTokens(tree, format) {
@@ -669,12 +883,19 @@ function exportTokens(tree, format) {
   if (tree.motion) flattenLeaves(tree.motion, ["motion"], motion);
 
   if (format === "dtcg") {
-    const out = {};
+    const out = Object.create(null);
     const assignPath = (dotPath, val, type) => {
       const segs = dotPath.split(".");
+      if (segs.some((seg) => FORBIDDEN_KEYS.has(seg))) return;
       let cur = out;
       for (let i = 0; i < segs.length - 1; i++) {
-        cur[segs[i]] ??= {};
+        if (
+          !Object.hasOwn(cur, segs[i]) ||
+          typeof cur[segs[i]] !== "object" ||
+          cur[segs[i]] === null
+        ) {
+          cur[segs[i]] = Object.create(null);
+        }
         cur = cur[segs[i]];
       }
       cur[segs[segs.length - 1]] = { $type: type, $value: resolveAllStrings(tree, val) };
@@ -692,51 +913,125 @@ function exportTokens(tree, format) {
   }
 
   if (format === "json-tailwind") {
-    const colorMap = {};
+    const colorMap = Object.create(null);
     for (const t of colors)
       colorMap[t.path.slice("colors.".length).replaceAll(".", "-")] = resolveAllStrings(
         tree,
         t.value,
       );
-    const radiusMap = {};
+    const radiusMap = Object.create(null);
     for (const t of rounded)
       radiusMap[t.path.slice("rounded.".length).replaceAll(".", "-")] = resolveAllStrings(
         tree,
         t.value,
       );
-    const spaceMap = {};
+    const spaceMap = Object.create(null);
     for (const t of spacing)
       spaceMap[t.path.slice("spacing.".length).replaceAll(".", "-")] = resolveAllStrings(
         tree,
         t.value,
       );
+    const fontFamilyMap = Object.create(null);
+    const fontSizeMap = Object.create(null);
+    for (const t of typography) {
+      const key = t.path.slice("typography.".length).replaceAll(".", "-");
+      const tv = resolveAllStrings(tree, t.value);
+      if (tv && typeof tv === "object") {
+        if (tv.fontFamily) fontFamilyMap[key] = [String(tv.fontFamily)];
+        if (tv.fontSize) {
+          fontSizeMap[key] = [
+            String(tv.fontSize),
+            {
+              ...(tv.lineHeight !== undefined ? { lineHeight: String(tv.lineHeight) } : {}),
+              ...(tv.letterSpacing !== undefined
+                ? { letterSpacing: String(tv.letterSpacing) }
+                : {}),
+              ...(tv.fontWeight !== undefined ? { fontWeight: String(tv.fontWeight) } : {}),
+            },
+          ];
+        }
+      }
+    }
+    const transitionDuration = Object.create(null);
+    const transitionTimingFunction = Object.create(null);
+    for (const t of motion) {
+      const key = t.path.slice("motion.".length).replaceAll(".", "-");
+      const mv = resolveAllStrings(tree, t.value);
+      if (mv && typeof mv === "object") {
+        if (mv.duration) transitionDuration[key] = String(mv.duration);
+        if (mv.timingFunction) transitionTimingFunction[key] = String(mv.timingFunction);
+      }
+    }
     return {
-      content: `${JSON.stringify({ theme: { extend: { colors: colorMap, borderRadius: radiusMap, spacing: spaceMap } } }, null, 2)}\n`,
-      tokenCount: colors.length + rounded.length + spacing.length,
+      content: `${JSON.stringify(
+        {
+          theme: {
+            extend: {
+              colors: colorMap,
+              borderRadius: radiusMap,
+              spacing: spaceMap,
+              fontFamily: fontFamilyMap,
+              fontSize: fontSizeMap,
+              transitionDuration,
+              transitionTimingFunction,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      tokenCount:
+        colors.length + rounded.length + spacing.length + typography.length + motion.length,
     };
   }
 
   if (format === "css-tailwind" || format === "css-vars") {
     const lines = [format === "css-tailwind" ? "@theme {" : ":root {"];
     for (const t of colors) {
+      const ident = sanitizeCssIdent(t.path.slice("colors.".length).replaceAll(".", "-"));
       lines.push(
-        `  --color-${t.path.slice("colors.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+        `  --color-${ident}: ${assertSafeCssValue(resolveAllStrings(tree, t.value), ident)};`,
       );
     }
     for (const t of spacing) {
+      const ident = sanitizeCssIdent(t.path.slice("spacing.".length).replaceAll(".", "-"));
       lines.push(
-        `  --spacing-${t.path.slice("spacing.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+        `  --spacing-${ident}: ${assertSafeCssValue(resolveAllStrings(tree, t.value), ident)};`,
       );
     }
     for (const t of rounded) {
+      const ident = sanitizeCssIdent(t.path.slice("rounded.".length).replaceAll(".", "-"));
       lines.push(
-        `  --radius-${t.path.slice("rounded.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+        `  --radius-${ident}: ${assertSafeCssValue(resolveAllStrings(tree, t.value), ident)};`,
       );
+    }
+    for (const t of typography) {
+      const ident = sanitizeCssIdent(t.path.slice("typography.".length).replaceAll(".", "-"));
+      const tv = resolveAllStrings(tree, t.value);
+      if (tv && typeof tv === "object") {
+        for (const [prop, val] of Object.entries(tv)) {
+          lines.push(
+            `  --typography-${ident}-${sanitizeCssIdent(kebabKey(prop))}: ${assertSafeCssValue(val, `${ident}.${prop}`)};`,
+          );
+        }
+      }
+    }
+    for (const t of motion) {
+      const ident = sanitizeCssIdent(t.path.slice("motion.".length).replaceAll(".", "-"));
+      const mv = resolveAllStrings(tree, t.value);
+      if (mv && typeof mv === "object") {
+        for (const [prop, val] of Object.entries(mv)) {
+          lines.push(
+            `  --motion-${ident}-${sanitizeCssIdent(kebabKey(prop))}: ${assertSafeCssValue(val, `${ident}.${prop}`)};`,
+          );
+        }
+      }
     }
     lines.push("}");
     return {
       content: `${lines.join("\n")}\n`,
-      tokenCount: colors.length + spacing.length + rounded.length,
+      tokenCount:
+        colors.length + spacing.length + rounded.length + typography.length + motion.length,
     };
   }
 
@@ -756,7 +1051,7 @@ function buildScaffold(name, palette) {
 
   return `---
 version: alpha
-name: "${name}"
+name: ${JSON.stringify(name)}
 description: "Structured design system specification."
 omitted:
   - section: components
@@ -940,7 +1235,19 @@ function main() {
       aPath,
       readFileSync(aPath, "utf8"),
     );
-    process.stdout.write(`${JSON.stringify(res)}\n`);
+    let diffOut = JSON.stringify(res);
+    if (diffOut.length > 9800) {
+      const cappedTokens = {};
+      for (const [cat, bucket] of Object.entries(res.tokens)) {
+        cappedTokens[cat] = {
+          added: bucket.added.slice(0, 40),
+          removed: bucket.removed.slice(0, 40),
+          modified: bucket.modified.slice(0, 40),
+        };
+      }
+      diffOut = JSON.stringify({ ...res, truncated: true, tokens: cappedTokens });
+    }
+    process.stdout.write(`${diffOut}\n`);
     if (!res.ok) process.exit(1);
     return;
   }
@@ -980,13 +1287,36 @@ function main() {
       );
       return;
     }
-    const bounded =
-      exported.content.length > 8500
-        ? `${exported.content.slice(0, 8500)}\n/* ...truncated; pass --out <file> for full export... */\n`
-        : exported.content;
-    process.stdout.write(
-      `${JSON.stringify({ ok: true, format: flags.format, tokenCount: exported.tokenCount, content: bounded })}\n`,
-    );
+    let serialized = JSON.stringify({
+      ok: true,
+      format: flags.format,
+      tokenCount: exported.tokenCount,
+      content: exported.content,
+    });
+    if (serialized.length > 9800) {
+      let lo = 0;
+      let hi = exported.content.length;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        const probe = JSON.stringify({
+          ok: true,
+          format: flags.format,
+          tokenCount: exported.tokenCount,
+          truncated: true,
+          content: exported.content.slice(0, mid),
+        });
+        if (probe.length <= 9800) lo = mid;
+        else hi = mid - 1;
+      }
+      serialized = JSON.stringify({
+        ok: true,
+        format: flags.format,
+        tokenCount: exported.tokenCount,
+        truncated: true,
+        content: exported.content.slice(0, lo),
+      });
+    }
+    process.stdout.write(`${serialized}\n`);
     return;
   }
 
