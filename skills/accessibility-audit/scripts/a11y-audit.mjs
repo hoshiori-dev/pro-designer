@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const HELP_TEXT = `Usage:
   node a11y-audit.mjs palette --palette <palette.json> [--medium web|poster|motion|3d]
@@ -232,6 +234,33 @@ function runMotionAudit(flags) {
   if (failed) process.exit(1);
 }
 
+async function loadPlaywright() {
+  const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const tryReq = async (base) => {
+    try {
+      const req = createRequire(base);
+      try {
+        const m = unwrap(req("playwright"));
+        if (m) return m;
+      } catch {}
+      const m = unwrap(await import(pathToFileURL(req.resolve("playwright")).href));
+      if (m) return m;
+    } catch {}
+    return null;
+  };
+  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+  if (cwdHit) return cwdHit;
+  for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
+    const hit = await tryReq(path.join(dir, "_"));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 async function runDomAudit(flags) {
   const url = flags.url;
   const medium = flags.medium ?? "web";
@@ -240,10 +269,8 @@ async function runDomAudit(flags) {
     process.exit(2);
   }
 
-  let playwright;
-  try {
-    playwright = await import("playwright");
-  } catch {
+  const playwright = await loadPlaywright();
+  if (!playwright) {
     process.stderr.write(
       "Playwright is not installed in this environment. Install playwright + Chromium (`npx playwright install chromium`) to run live DOM audits.\n",
     );

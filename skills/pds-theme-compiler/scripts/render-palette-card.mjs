@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const HELP_TEXT = `Usage:
   node render-palette-card.mjs --palette <palette.json> --out <palette-spec.png> [--emit-html <spec.html>]
@@ -17,6 +19,33 @@ function escapeHtml(s) {
   return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+async function loadPlaywright() {
+  const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
+  try {
+    const m = unwrap(await import("playwright"));
+    if (m) return m;
+  } catch {}
+  const tryReq = async (base) => {
+    try {
+      const req = createRequire(base);
+      try {
+        const m = unwrap(req("playwright"));
+        if (m) return m;
+      } catch {}
+      const m = unwrap(await import(pathToFileURL(req.resolve("playwright")).href));
+      if (m) return m;
+    } catch {}
+    return null;
+  };
+  const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
+  if (cwdHit) return cwdHit;
+  for (const dir of (process.env.NODE_PATH ?? "").split(path.delimiter).filter(Boolean)) {
+    const hit = await tryReq(path.join(dir, "_"));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function buildCardHtml(palette, moodboardUri) {
   const roleKeys = ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"];
   const c = palette.roles.canvas.srgbHex;
@@ -29,7 +58,7 @@ function buildCardHtml(palette, moodboardUri) {
     .map((k) => {
       const r = palette.roles[k];
       if (!r?.anchor) return "";
-      return `<div class="pin" style="left:${r.anchor.x * 100}%;top:${r.anchor.y * 100}%;background:${escapeHtml(r.srgbHex)}">${escapeHtml(k[0].toUpperCase())}</div>`;
+      return `<div class="pin" style="left:clamp(16px, ${r.anchor.x * 100}%, calc(100% - 16px));top:clamp(16px, ${r.anchor.y * 100}%, calc(100% - 16px));background:${escapeHtml(r.srgbHex)}">${escapeHtml(k[0].toUpperCase())}</div>`;
     })
     .join("");
 
@@ -185,10 +214,8 @@ async function main() {
     return;
   }
 
-  let playwright;
-  try {
-    playwright = await import("playwright");
-  } catch {
+  const playwright = await loadPlaywright();
+  if (!playwright) {
     process.stderr.write(
       "Playwright is not installed in this environment. Install playwright + Chromium (`npx playwright install chromium`) or pass --emit-html to export the 16:9 HTML card.\n",
     );
