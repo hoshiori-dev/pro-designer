@@ -28,7 +28,8 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 | Committing, taking outward actions, or handling a refused action        | [.agents/knowledge/authority.md](.agents/knowledge/authority.md)         |
 | Opening PRs, managing labels, or reviewing GitHub settings              | [.agents/knowledge/platform.md](.agents/knowledge/platform.md)           |
 | Starting a behaviour-changing task, OpenSpec delta, or done check       | [.agents/knowledge/spec-workflow.md](.agents/knowledge/spec-workflow.md) |
-| Reviewing finished changes or running behavioral skill evaluations      | [.agents/knowledge/review.md](.agents/knowledge/review.md)               |
+| Reviewing changes, threat model, or behavioral skill evaluations            | [.agents/knowledge/review.md](.agents/knowledge/review.md)             |
+| Briefing a clean-context subagent to review or audit a change            | [.agents/knowledge/reviewer-brief.md](.agents/knowledge/reviewer-brief.md) |
 | Running periodic harness cleanup or checking premise drift              | [.agents/knowledge/reclamation.md](.agents/knowledge/reclamation.md)     |
 
 ## Validation
