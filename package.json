@@ -1,0 +1,28 @@
+{
+  "name": "pro-designer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-framework design engineering Agent Plugin (Agent Plugins v1.0.0 baseline)",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/*.test.ts",
+    "validate:plugin": "node scripts/validate-plugin.ts",
+    "check:harness": "node scripts/check-harness.ts",
+    "dist": "node scripts/build-dist.ts",
+    "check-fast": "just check-fast",
+    "check": "just check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.0",
+    "@types/node": "^25.0.0",
+    "typescript": "^5.9.0"
+  }
+}

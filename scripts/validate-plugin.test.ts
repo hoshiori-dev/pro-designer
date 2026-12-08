@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { buildDistArchive } from "./build-dist.ts";
+import { createZip } from "./lib/zip.ts";
+import { validateDistArchive, validatePlugin } from "./validate-plugin.ts";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("validate-plugin and build-dist", () => {
+  it("passes on the current repository root and dist archive", () => {
+    const report = validatePlugin(".", { distCheck: true });
+    assert.equal(report.ok, true, report.errors.join("; "));
+    assert.equal(report.distChecked, true);
+  });
+
+  it("rejects PLUGIN_ROOT inside mcp.json command", () => {
+    const tmp = makeTempDir("pds-mcp-bad-");
+    const pluginRootVar = ["$", "{PLUGIN_ROOT}"].join("");
+    writeFileSync(
+      path.join(tmp, "plugin.json"),
+      JSON.stringify({ name: "demo", version: "0.1.0", description: "Demo plugin" }),
+    );
+    writeFileSync(
+      path.join(tmp, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          bad: { transport: "stdio", command: `${pluginRootVar}/bin/run` },
+        },
+      }),
+    );
+
+    const report = validatePlugin(tmp);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.includes(`command must not contain ${pluginRootVar}`)));
+  });
+
+  it("rejects internal skills lacking metadata.internal and name collisions", () => {
+    const tmp = makeTempDir("pds-internal-bad-");
+    writeFileSync(
+      path.join(tmp, "plugin.json"),
+      JSON.stringify({ name: "demo", version: "0.1.0", description: "Demo plugin" }),
+    );
+    mkdirSync(path.join(tmp, "skills", "alpha"), { recursive: true });
+    writeFileSync(
+      path.join(tmp, "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Shipped skill alpha.\n---\n# Alpha\n",
+    );
+    mkdirSync(path.join(tmp, ".agents", "skills", "alpha"), { recursive: true });
+    writeFileSync(
+      path.join(tmp, ".agents", "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Internal skill colliding.\n---\n# Internal\n",
+    );
+
+    const report = validatePlugin(tmp);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.includes('metadata.internal: "true"')));
+    assert.ok(report.errors.some((e) => e.includes("collides with shipped skill")));
+  });
+
+  it("rejects symlinks in buildDistArchive and disallowed entries in validateDistArchive", () => {
+    const tmp = makeTempDir("pds-dist-bad-");
+    writeFileSync(
+      path.join(tmp, "plugin.json"),
+      JSON.stringify({ name: "demo", version: "0.1.0", description: "Demo plugin" }),
+    );
+    mkdirSync(path.join(tmp, "skills", "s1"), { recursive: true });
+    writeFileSync(path.join(tmp, "secret.txt"), "internal-only");
+    symlinkSync(path.join(tmp, "secret.txt"), path.join(tmp, "skills", "s1", "leak.txt"));
+
+    assert.throws(() => buildDistArchive(tmp), /Refusing symlink/);
+
+    const badZipPath = path.join(tmp, "bad.zip");
+    const badZip = createZip([
+      { name: "plugin.json", data: Buffer.from("{}") },
+      { name: ".agents/knowledge/secret.md", data: Buffer.from("leak") },
+      { name: "skills/s1/link", data: Buffer.from("../secret"), mode: 0o120777 },
+    ]);
+    writeFileSync(badZipPath, badZip);
+
+    const errors: string[] = [];
+    validateDistArchive(badZipPath, errors);
+    assert.ok(errors.some((e) => e.includes("leaks internal/excluded file")));
+    assert.ok(errors.some((e) => e.includes("forbidden symlink entry")));
+  });
+
+  it("returns exit code 2 on invalid CLI arguments and 0 on --help", () => {
+    const helpOut = execFileSync("node", ["scripts/validate-plugin.ts", "--help"], {
+      encoding: "utf8",
+    });
+    assert.match(helpOut, /Usage:/);
+
+    assert.throws(
+      () =>
+        execFileSync("node", ["scripts/validate-plugin.ts", "--unknown-flag"], {
+          stdio: "pipe",
+        }),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 2,
+    );
+  });
+
+  it("keeps dist archive clean of internal files when built", () => {
+    const tmp = makeTempDir("pds-dist-ok-");
+    const outZip = path.join(tmp, "out.zip");
+    const res = buildDistArchive(".", outZip);
+    assert.ok(res.bytes > 0);
+    assert.ok(readFileSync(outZip).subarray(0, 2).toString("ascii") === "PK");
+    const errors: string[] = [];
+    validateDistArchive(outZip, errors);
+    assert.deepEqual(errors, []);
+  });
+});
