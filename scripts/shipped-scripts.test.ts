@@ -20,6 +20,9 @@ const SHIPPED_SCRIPTS = [
   "skills/pds-theme-compiler/scripts/compile-theme.mjs",
   "skills/pds-theme-compiler/scripts/render-palette-card.mjs",
   "skills/pds-handoff/scripts/capture-and-verify.mjs",
+  "skills/typography-mechanics/scripts/type-engine.mjs",
+  "skills/oklch-color-ops/scripts/color-ops.mjs",
+  "skills/accessibility-audit/scripts/a11y-audit.mjs",
 ];
 
 const tempDirs: string[] = [];
@@ -280,5 +283,188 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
     const parsed = JSON.parse(out) as { ok: boolean; server: string };
     assert.equal(parsed.ok, true);
     assert.equal(parsed.server, "openrouter-image");
+  });
+
+  it("runs typography-mechanics type-engine filter, scale, metrics, and specimen", () => {
+    const tmp = makeTempDir("pds-type-");
+    const filterRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/typography-mechanics/scripts/type-engine.mjs",
+          "filter",
+          "--script",
+          "cjk-sc",
+          "--variable",
+          "true",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; count: number };
+    assert.equal(filterRes.ok, true);
+    assert.ok(filterRes.count >= 2);
+
+    const scaleCss = path.join(tmp, "type-scale.css");
+    const scaleRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/typography-mechanics/scripts/type-engine.mjs",
+          "scale",
+          "--base-px",
+          "16",
+          "--max-px",
+          "20",
+          "--ratio",
+          "1.25",
+          "--out-css",
+          scaleCss,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean };
+    assert.equal(scaleRes.ok, true);
+    assert.ok(readFileSync(scaleCss, "utf8").includes("clamp("));
+
+    const metricsRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/typography-mechanics/scripts/type-engine.mjs",
+          "metrics",
+          "--primary-x-height",
+          "0.545",
+          "--fallback-x-height",
+          "0.518",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; css: string };
+    assert.equal(metricsRes.ok, true);
+    assert.ok(metricsRes.css.includes("size-adjust:"));
+
+    const specPath = path.join(tmp, "type-specimen.html");
+    const specRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/typography-mechanics/scripts/type-engine.mjs",
+          "specimen",
+          "--fonts",
+          "Inter,Newsreader",
+          "--out",
+          specPath,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean };
+    assert.equal(specRes.ok, true);
+    assert.ok(readFileSync(specPath, "utf8").includes("Pro Designer — Type Specimen"));
+  });
+
+  it("runs oklch-color-ops solve-contrast, derive, and audit-css", () => {
+    const tmp = makeTempDir("pds-color-ops-");
+    const solveRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/oklch-color-ops/scripts/color-ops.mjs",
+          "solve-contrast",
+          "--fg",
+          "#F0562A",
+          "--bg",
+          "#F6F3EC",
+          "--target-apca",
+          "60",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; solutions: Array<{ direction: string; apcaLc: number }> };
+    assert.equal(solveRes.ok, true);
+    assert.ok(solveRes.solutions.some((s) => s.direction === "darker" && s.apcaLc >= 60));
+
+    const outCss = path.join(tmp, "derived.css");
+    const deriveRes = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/oklch-color-ops/scripts/color-ops.mjs",
+          "derive",
+          "--anchor",
+          "#2563EB",
+          "--chart-count",
+          "6",
+          "--out-css",
+          outCss,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; chart: unknown[] };
+    assert.equal(deriveRes.ok, true);
+    assert.equal(deriveRes.chart.length, 6);
+    assert.ok(readFileSync(outCss, "utf8").includes("--pds-chart-1:"));
+
+    writeFileSync(
+      path.join(tmp, "legacy.css"),
+      ".a { color: #777777; } .b { color: #797979; } .c { color: #111111; }\n",
+    );
+    const auditRes = JSON.parse(
+      execFileSync(
+        "node",
+        ["skills/oklch-color-ops/scripts/color-ops.mjs", "audit-css", "--dir", tmp],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; clusterCount: number };
+    assert.equal(auditRes.ok, true);
+    assert.equal(auditRes.clusterCount, 1);
+  });
+
+  it("runs accessibility-audit palette CVD/contrast checks and motion flash checks", () => {
+    const tmp = makeTempDir("pds-a11y-");
+    const palettePath = path.join(tmp, "palette.json");
+    copyFileSync("assets/icon.png", path.join(tmp, "moodboard.png"));
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(tmp, "moodboard.png"),
+      "--out",
+      palettePath,
+    ]);
+
+    const palOut = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "skills/accessibility-audit/scripts/a11y-audit.mjs",
+          "palette",
+          "--palette",
+          palettePath,
+          "--medium",
+          "web",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { ok: boolean; contrastResults: unknown[] };
+    assert.equal(palOut.ok, true);
+    assert.ok(palOut.contrastResults.length >= 3);
+
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/accessibility-audit/scripts/a11y-audit.mjs",
+            "motion",
+            "--flashes-per-sec",
+            "5",
+            "--luma-delta",
+            "0.4",
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
   });
 });
