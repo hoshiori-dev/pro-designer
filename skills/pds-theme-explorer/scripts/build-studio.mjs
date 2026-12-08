@@ -37,14 +37,16 @@ function buildStudioHtml(palette, moodboardDataUri) {
   header h1 { font-size: 16px; margin: 0; font-weight: 600; }
   .actions { display: flex; gap: 10px; align-items: center; }
   button { background: var(--accent); color: #09130f; border: 0; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }
+  select { background: #262b38; color: var(--text); border: 1px solid var(--border); padding: 7px 10px; border-radius: 8px; font-size: 13px; }
   button.secondary { background: #262b38; color: var(--text); border: 1px solid var(--border); }
   main { display: grid; grid-template-columns: 380px 1fr; gap: 18px; padding: 18px; max-width: 1600px; margin: 0 auto; }
   @media (max-width: 1024px) { main { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 12px; }
   .mood-wrap { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: #0b0d11; }
-  .mood-wrap canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
-  .pin { position: absolute; width: 18px; height: 18px; border-radius: 999px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.6); transform: translate(-50%, -50%); cursor: grab; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+  .mood-wrap canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+  .pin { position: absolute; width: 18px; height: 18px; border-radius: 999px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.6); transform: translate(-50%, -50%); cursor: grab; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; touch-action: none; user-select: none; }
+  .pin:active { cursor: grabbing; }
   .pin.active { outline: 3px solid var(--accent); }
   .role-row { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
   .role-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -67,7 +69,8 @@ function buildStudioHtml(palette, moodboardDataUri) {
   <h1>Pro Designer — Oklch Palette Studio <span class="badge" id="polarityBadge"></span></h1>
   <div class="actions">
     <span class="badge" id="statusMsg">Ready</span>
-    <button class="secondary" id="swapBtn" title="Swap active role with primaryAccent">Swap w/ Accent</button>
+    <select id="swapTargetSelect" aria-label="Swap target role"></select>
+    <button class="secondary" id="swapBtn" title="Swap active role with selected target role">Swap Roles</button>
     <button id="saveBtn">Save palette.json</button>
   </div>
 </header>
@@ -133,6 +136,23 @@ function wcag(fg, bg) {
   const l1 = lum(fg), l2 = lum(bg);
   return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
 }
+function apcaLc(textLin, bgLin) {
+  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
+  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
+  const yt = soft(txtY);
+  const yb = soft(bgY);
+  if (Math.abs(yb - yt) < 0.0005) return 0;
+  let lc = 0;
+  if (yb > yt) {
+    const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
+    lc = s < 0.1 ? 0 : Math.abs((s - 0.027) * 100);
+  } else {
+    const s = (yb ** 0.65 - yt ** 0.62) * 1.14;
+    lc = s > -0.1 ? 0 : Math.abs((s + 0.027) * 100);
+  }
+  return Math.round(lc * 10) / 10;
+}
 
 function recomputeAll() {
   for (const k of ROLE_KEYS) {
@@ -151,8 +171,18 @@ function recomputeAll() {
     palette.tonalScales[name] = out;
   }
   palette.contrastAudit = {
-    inkOnCanvas: { wcagRatio: wcag(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb) },
-    accentOnCanvas: { wcagRatio: wcag(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb) }
+    inkOnCanvas: {
+      wcagRatio: wcag(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb),
+      apcaLc: apcaLc(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb)
+    },
+    inkOnSurface: {
+      wcagRatio: wcag(palette.roles.ink.linearRgb, palette.roles.surface.linearRgb),
+      apcaLc: apcaLc(palette.roles.ink.linearRgb, palette.roles.surface.linearRgb)
+    },
+    accentOnCanvas: {
+      wcagRatio: wcag(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb),
+      apcaLc: apcaLc(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb)
+    }
   };
 }
 
@@ -220,8 +250,11 @@ function render() {
     '<div class="quad" style="background:' + s + '"><strong>C · Oklch 50–950 Tonal Matrix</strong><div class="scale-grid">' + accentScaleHtml + '</div><div class="scale-grid">' + neutralScaleHtml + '</div></div>' +
     '<div class="quad" style="background:' + s + '"><strong>D · Contrast &amp; Material Strip</strong>' +
     '<div style="display:flex;align-items:center;gap:12px"><div class="sphere" style="background:radial-gradient(circle at 30% 30%, ' + sec + ', ' + acc + ' 55%, ' + ink + ')"></div>' +
-    '<div><div style="font-weight:700">WCAG Ink/Canvas: ' + palette.contrastAudit.inkOnCanvas.wcagRatio + ':1</div>' +
-    '<div style="font-size:12px">WCAG Accent/Canvas: ' + palette.contrastAudit.accentOnCanvas.wcagRatio + ':1</div></div></div>' +
+    '<div style="display:grid;gap:4px;font-size:12px">' +
+    '<div><strong>Ink/Canvas</strong> <span class="badge">APCA Lc ' + palette.contrastAudit.inkOnCanvas.apcaLc + '</span> <span class="badge">WCAG ' + palette.contrastAudit.inkOnCanvas.wcagRatio + ':1</span></div>' +
+    '<div><strong>Ink/Surface</strong> <span class="badge">APCA Lc ' + palette.contrastAudit.inkOnSurface.apcaLc + '</span> <span class="badge">WCAG ' + palette.contrastAudit.inkOnSurface.wcagRatio + ':1</span></div>' +
+    '<div><strong>Accent/Canvas</strong> <span class="badge">APCA Lc ' + palette.contrastAudit.accentOnCanvas.apcaLc + '</span> <span class="badge">WCAG ' + palette.contrastAudit.accentOnCanvas.wcagRatio + ':1</span></div>' +
+    '</div></div>' +
     '<div class="grad-strip" style="background:linear-gradient(in oklab to right, ' + c + ', ' + acc + ', ' + sec + ')"></div></div>';
 
   renderPins();
@@ -231,52 +264,116 @@ const canvas = document.getElementById("moodCanvas");
 const ctx = canvas.getContext("2d");
 if (MOODBOARD_URI) {
   const img = new Image();
-  img.onload = () => { canvas.width = img.width; canvas.height = img.height; ctx.drawImage(img, 0, 0); };
+  img.onload = () => { canvas.width = img.width; canvas.height = img.height; ctx.drawImage(img, 0, 0); renderPins(); };
   img.src = MOODBOARD_URI;
 } else {
   ctx.fillStyle = "#1a1d26";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
-canvas.addEventListener("click", (e) => {
+let draggingRole = null;
+let draggingCanvas = false;
+
+function sampleAtClientPoint(roleKey, clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
-  const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  if (!rect.width || !rect.height) return;
+  const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
   const px = ctx.getImageData(Math.floor(x * (canvas.width - 1)), Math.floor(y * (canvas.height - 1)), 1, 1).data;
   const lab = linToOklab(srgbToLin(px[0] / 255), srgbToLin(px[1] / 255), srgbToLin(px[2] / 255));
   const c = Math.hypot(lab.a, lab.b);
   let h = (Math.atan2(lab.b, lab.a) * 180) / Math.PI;
   if (h < 0) h += 360;
-  palette.roles[activeRole].oklch = { l: Math.round(lab.L * 1000) / 1000, c: Math.round(c * 10000) / 10000, h: Math.round(h * 10) / 10 };
-  palette.roles[activeRole].anchor = { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+  palette.roles[roleKey].oklch = { l: Math.round(lab.L * 1000) / 1000, c: Math.round(c * 10000) / 10000, h: Math.round(h * 10) / 10 };
+  palette.roles[roleKey].anchor = { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  draggingCanvas = true;
+  if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+  sampleAtClientPoint(activeRole, e.clientX, e.clientY);
   render();
 });
+canvas.addEventListener("pointermove", (e) => {
+  if (!draggingCanvas) return;
+  sampleAtClientPoint(activeRole, e.clientX, e.clientY);
+  render();
+});
+const stopCanvasDrag = (e) => {
+  if (!draggingCanvas) return;
+  draggingCanvas = false;
+  if (canvas.releasePointerCapture) {
+    try { canvas.releasePointerCapture(e.pointerId); } catch {}
+  }
+};
+canvas.addEventListener("pointerup", stopCanvasDrag);
+canvas.addEventListener("pointercancel", stopCanvasDrag);
 
 function renderPins() {
   const wrap = document.getElementById("moodWrap");
-  wrap.querySelectorAll(".pin").forEach((p) => p.remove());
   for (const key of ROLE_KEYS) {
     const a = palette.roles[key].anchor;
-    if (!a) continue;
-    const pin = document.createElement("div");
+    let pin = wrap.querySelector('.pin[data-role="' + key + '"]');
+    if (!a) {
+      if (pin) pin.remove();
+      continue;
+    }
+    if (!pin) {
+      pin = document.createElement("div");
+      pin.dataset.role = key;
+      pin.title = key;
+      pin.textContent = key[0].toUpperCase();
+      pin.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        activeRole = key;
+        draggingRole = key;
+        if (pin.setPointerCapture) pin.setPointerCapture(ev.pointerId);
+        render();
+      });
+      pin.addEventListener("pointermove", (ev) => {
+        if (draggingRole !== key) return;
+        sampleAtClientPoint(key, ev.clientX, ev.clientY);
+        render();
+      });
+      const stopPinDrag = (ev) => {
+        if (draggingRole !== key) return;
+        draggingRole = null;
+        if (pin.releasePointerCapture) {
+          try { pin.releasePointerCapture(ev.pointerId); } catch {}
+        }
+      };
+      pin.addEventListener("pointerup", stopPinDrag);
+      pin.addEventListener("pointercancel", stopPinDrag);
+      wrap.appendChild(pin);
+    }
     pin.className = "pin" + (key === activeRole ? " active" : "");
     pin.style.left = (a.x * 100) + "%";
     pin.style.top = (a.y * 100) + "%";
     pin.style.background = palette.roles[key].srgbHex;
-    pin.title = key;
-    pin.textContent = key[0].toUpperCase();
-    pin.addEventListener("click", (ev) => { ev.stopPropagation(); activeRole = key; render(); });
-    wrap.appendChild(pin);
   }
 }
+
+const swapSelect = document.getElementById("swapTargetSelect");
+for (const k of ROLE_KEYS) {
+  const opt = document.createElement("option");
+  opt.value = k;
+  opt.textContent = "swap -> " + k;
+  swapSelect.appendChild(opt);
+}
+swapSelect.value = "primaryAccent";
 
 document.getElementById("peakSlider").addEventListener("input", (e) => { palette.tonalScales.curveParams.chromaPeakL = Number(e.target.value); render(); });
 document.getElementById("shiftSlider").addEventListener("input", (e) => { palette.tonalScales.curveParams.hueShiftDeg = Number(e.target.value); render(); });
 document.getElementById("swapBtn").addEventListener("click", () => {
-  if (activeRole === "primaryAccent") return;
-  const tmp = palette.roles[activeRole].oklch;
-  palette.roles[activeRole].oklch = palette.roles.primaryAccent.oklch;
-  palette.roles.primaryAccent.oklch = tmp;
+  const targetRole = swapSelect.value;
+  if (!targetRole || targetRole === activeRole) return;
+  const tmpOklch = palette.roles[activeRole].oklch;
+  palette.roles[activeRole].oklch = palette.roles[targetRole].oklch;
+  palette.roles[targetRole].oklch = tmpOklch;
+  const tmpAnchor = palette.roles[activeRole].anchor;
+  palette.roles[activeRole].anchor = palette.roles[targetRole].anchor;
+  palette.roles[targetRole].anchor = tmpAnchor;
   render();
 });
 document.getElementById("saveBtn").addEventListener("click", async () => {

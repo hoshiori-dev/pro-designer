@@ -130,7 +130,11 @@ describe("shipped runtime scripts and openrouter-image MCP", () => {
     ) as { ok: boolean; out: string; hasMoodboard: boolean };
     assert.equal(studioRes.ok, true);
     assert.equal(studioRes.hasMoodboard, true);
-    assert.ok(readFileSync(studioRes.out, "utf8").includes("Pro Designer — Oklch Palette Studio"));
+    const studioHtml = readFileSync(studioRes.out, "utf8");
+    assert.ok(studioHtml.includes("Pro Designer — Oklch Palette Studio"));
+    assert.ok(studioHtml.includes("pointermove"));
+    assert.ok(studioHtml.includes("swapTargetSelect"));
+    assert.ok(studioHtml.includes("apcaLc"));
 
     const wbRes = JSON.parse(
       execFileSync(
