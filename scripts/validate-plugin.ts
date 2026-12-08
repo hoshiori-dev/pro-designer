@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { buildDistArchive } from "./build-dist.ts";
 import { extractRelativeLinks, parseSkillFrontmatter } from "./lib/frontmatter.ts";
 import { parseZip } from "./lib/zip.ts";
@@ -17,6 +18,7 @@ const ALLOWED_DIST_ROOT_FILES = new Set([
   "plugin.json",
   "mcp.json",
   "README.md",
+  "README.zh-CN.md",
   "LICENSE",
   "CHANGELOG.md",
 ]);
@@ -182,7 +184,7 @@ export function validatePlugin(
           servers as Record<string, Record<string, unknown>>,
         )) {
           mcpServerNames.push(serverName);
-          validateMcpServer(serverName, cfg, errors);
+          validateMcpServer(root, serverName, cfg, errors);
         }
       }
     } catch (err) {
@@ -242,6 +244,11 @@ export function validatePlugin(
         if (!sDesc || sDesc.trim().length === 0) {
           errors.push(`skills/${entry.name}/SKILL.md requires a non-empty 'description'.`);
         } else {
+          if (!/\bNot for\s+/i.test(sDesc)) {
+            errors.push(
+              `skills/${entry.name}/SKILL.md description must include a 'Not for ...' negative trigger boundary.`,
+            );
+          }
           if (sDesc.length > MAX_SKILL_DESC_CHARS) {
             errors.push(
               `skills/${entry.name}/SKILL.md description is ${sDesc.length} chars (limit ${MAX_SKILL_DESC_CHARS}).`,
@@ -282,6 +289,14 @@ export function validatePlugin(
     errors.push(
       `Combined shipped skill descriptions total ${combinedDescriptionChars} chars (limit ${MAX_COMBINED_DESC_CHARS}). Trim descriptions to stay within budget.`,
     );
+  }
+
+  // 3b. Recursive isolation scan across shipped skills/ and mcp/
+  for (const shippedDir of ["skills", "mcp"]) {
+    const absShipped = path.join(root, shippedDir);
+    if (existsSync(absShipped)) {
+      scanShippedTree(absShipped, shippedDir, errors);
+    }
   }
 
   // 4. Internal skills under .agents/skills/
@@ -386,7 +401,54 @@ export function validatePlugin(
   };
 }
 
-function validateMcpServer(name: string, cfg: Record<string, unknown>, errors: string[]): void {
+function scanShippedTree(absDir: string, relPrefix: string, errors: string[]): void {
+  let children: string[];
+  try {
+    children = readdirSync(absDir).sort();
+  } catch {
+    return;
+  }
+  const internalLeakPatterns: [RegExp, string][] = [
+    [/\bopenspec\//, "openspec/"],
+    [/\bAGENTS\.md\b/, "AGENTS.md"],
+    [/\bjustfile\b/, "justfile"],
+    [/\bbiome\.json\b/, "biome.json"],
+  ];
+
+  for (const child of children) {
+    const absChild = path.join(absDir, child);
+    const relChild = `${relPrefix}/${child}`;
+    const lst = lstatSync(absChild);
+    if (lst.isSymbolicLink()) {
+      errors.push(`Shipped path must not be a symlink: ${relChild}`);
+      continue;
+    }
+    if (lst.isDirectory()) {
+      scanShippedTree(absChild, relChild, errors);
+      continue;
+    }
+    if (!lst.isFile()) continue;
+
+    if (child.toLowerCase() === "readme.md") {
+      errors.push(`Shipped file '${relChild}' is forbidden; remove nested README.md.`);
+    }
+    if (/\.(md|mjs|cjs|js|ts|mts|cts|json)$/i.test(child)) {
+      const text = readFileSync(absChild, "utf8");
+      for (const [pat, label] of internalLeakPatterns) {
+        if (pat.test(text)) {
+          errors.push(`Shipped file '${relChild}' references internal harness path '${label}'.`);
+        }
+      }
+    }
+  }
+}
+
+function validateMcpServer(
+  root: string,
+  name: string,
+  cfg: Record<string, unknown>,
+  errors: string[],
+): void {
   const serverType = cfg.type;
   if (typeof serverType !== "string" || !["stdio", "streamable-http", "sse"].includes(serverType)) {
     errors.push(
@@ -403,14 +465,33 @@ function validateMcpServer(name: string, cfg: Record<string, unknown>, errors: s
     }
   }
   if (serverType === "stdio") {
-    const pluginRootVar = `\${PLUGIN_ROOT}`;
-    const pluginDataVar = `\${PLUGIN_DATA}`;
+    const pluginRootVar = ["$", "{PLUGIN_ROOT}"].join("");
+    const pluginRootSlash = `${pluginRootVar}/`;
+    const pluginDataVar = ["$", "{PLUGIN_DATA}"].join("");
     if (typeof cfg.command !== "string" || cfg.command.trim().length === 0) {
       errors.push(`mcp.json#mcpServers.${name}.command is required for stdio servers.`);
     } else if (cfg.command.includes(pluginRootVar) || cfg.command.includes(pluginDataVar)) {
       errors.push(
         `mcp.json#mcpServers.${name}.command must not contain ${pluginRootVar} or ${pluginDataVar}; keep command bare (e.g. 'node') and put ${pluginRootVar} in args.`,
       );
+    }
+    if (Array.isArray(cfg.args)) {
+      const resolvedRoot = path.resolve(root);
+      for (const arg of cfg.args) {
+        if (typeof arg !== "string" || !arg.startsWith(pluginRootSlash)) continue;
+        const relTarget = arg.slice(pluginRootSlash.length);
+        const resolvedTarget = path.resolve(resolvedRoot, relTarget);
+        if (
+          resolvedTarget !== resolvedRoot &&
+          !resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)
+        ) {
+          errors.push(`mcp.json#mcpServers.${name}.args target '${arg}' escapes plugin root.`);
+        } else if (!existsSync(resolvedTarget)) {
+          errors.push(
+            `mcp.json#mcpServers.${name}.args target '${arg}' does not exist (${path.relative(resolvedRoot, resolvedTarget)}).`,
+          );
+        }
+      }
     }
     if (cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env)) {
       for (const envKey of Object.keys(cfg.env as Record<string, unknown>)) {
@@ -482,6 +563,8 @@ export function validateDistArchive(zipPath: string, errors: string[]): void {
     return;
   }
   const entries = parseZip(readFileSync(zipPath));
+  const entryNames = new Set(entries.map((e) => e.name));
+  const entryDataByName = new Map(entries.map((e) => [e.name, e.data]));
   for (const entry of entries) {
     if (entry.isSymlink) {
       errors.push(`Archive contains forbidden symlink entry: ${entry.name}`);
@@ -506,6 +589,35 @@ export function validateDistArchive(zipPath: string, errors: string[]): void {
       : ALLOWED_DIST_ROOT_FILES.has(entry.name);
     if (!isAllowed) {
       errors.push(`Archive contains path outside strict allowlist: ${entry.name}`);
+    }
+  }
+
+  for (const readmeName of ["README.md", "README.zh-CN.md"]) {
+    const rawBuf = entryDataByName.get(readmeName);
+    if (!rawBuf) continue;
+    const text = rawBuf.toString("utf8");
+    const targets = new Set<string>(extractRelativeLinks(text));
+    for (const match of text.matchAll(/\b(?:href|src)=["']([^"']+)["']/gi)) {
+      const raw = (match[1] ?? "").trim();
+      if (
+        !raw ||
+        raw.startsWith("http://") ||
+        raw.startsWith("https://") ||
+        raw.startsWith("mailto:") ||
+        raw.startsWith("#") ||
+        raw.startsWith("data:") ||
+        raw.startsWith("file://")
+      ) {
+        continue;
+      }
+      const noAnchor = raw.split("#")[0] ?? "";
+      if (noAnchor) targets.add(noAnchor);
+    }
+    for (const rel of targets) {
+      const normalized = path.posix.normalize(rel).replace(/^\.\//, "");
+      if (normalized.startsWith("..") || !entryNames.has(normalized)) {
+        errors.push(`Archive ${readmeName} links missing/excluded target: '${rel}'`);
+      }
     }
   }
 }
@@ -554,6 +666,6 @@ function main(): void {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main();
 }

@@ -25,6 +25,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      - name: Verify tagged commit is on main
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+
       - name: Verify tag matches plugin.json version
         run: |
           TAG_VER="${GITHUB_REF_NAME#v}"
@@ -43,6 +48,16 @@ jobs:
           pnpm run test
           OPENSPEC_TELEMETRY=0 pnpm exec openspec validate --all --strict --no-interactive
           node scripts/check-harness.ts --root .
+
+      - name: Install betterleaks v1.10.1
+        run: |
+          curl -fsSL https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz -o /tmp/betterleaks.tar.gz
+          echo "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e  /tmp/betterleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/betterleaks.tar.gz -C /tmp betterleaks
+          install -m 0755 /tmp/betterleaks /usr/local/bin/betterleaks
+
+      - name: Secret scan before release
+        run: betterleaks git --redact --no-banner
 
       - name: Build and validate release archive
         run: |

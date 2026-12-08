@@ -23,7 +23,7 @@ test:
     node --test scripts/*.test.ts
 
 test-one file:
-    node --test "{{file}}"
+    node --test {{quote(file)}}
 
 validate-plugin:
     node scripts/validate-plugin.ts --root .

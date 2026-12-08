@@ -104,7 +104,7 @@ flowchart LR
 | **4. 交付（Handoff）** | 清晰交付设计决策而非模板代码 | 抓取多视口视觉截图并生成结构化交付说明书，准确映射布局骨架、Token、动效参数与边界兜底。 | 已验证的多视口截图与精炼的 `HANDOFF.md` 交付规范 |
 
 > [!TIP]
-> 无需每次都从头跑完整条链路：若已有现成 Theme Skill，可直接调用 `pds-visual-prototyper`；若只想针对既有代码做排版、配色或无障碍体检，也可直接单独使用三项 Craft 技能。
+> 无需每次都从头跑完整条链路：若已有现成 Theme Skill，可直接调用 `pds-visual-prototyper`；若只想针对既有代码做排版、配色或无障碍体检，也可直接单独使用四项 Craft 技能。
 
 ## 插件包含什么
 
@@ -208,7 +208,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 | 依赖 | 是否必需 | 用途说明 |
 | :--- | :--- | :--- |
 | **Node.js `>= 20`** *（或 Bun `>= 1.1`）* | 必需 | 运行插件内置的设计工程辅助工具与可选 MCP 服务 |
-| **Playwright + Chromium** | 可选 | 仅用于导出 16:9 `palette-spec.png` 色卡、多视口自动截图与真实 DOM 无障碍巡检 |
+| **Playwright + Chromium** | 可选 | 用于 `pds-design-distiller` 实时网页采样与非 PNG 参考图解码，以及导出 16:9 `palette-spec.png` 色卡、多视口自动截图和真实 DOM 无障碍巡检 |
 | **`OPENROUTER_API_KEY`** | 可选 | 仅当宿主缺少原生生图工具、需要通过 `openrouter-image` 生成情绪板参考图时设置 |
 
 ## 开源协议

@@ -5,6 +5,8 @@ export interface ParsedFrontmatter {
   bodyStartLine: number;
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
 /**
  * Parse YAML frontmatter from a SKILL.md file supporting scalar values,
  * folded/literal block scalars (`>-`, `|`), and a `metadata:` string map.
@@ -27,8 +29,8 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
   }
 
   const fmLines = lines.slice(1, endIdx);
-  const fields: Record<string, string> = {};
-  const metadata: Record<string, string> = {};
+  const fields = Object.create(null) as Record<string, string>;
+  const metadata = Object.create(null) as Record<string, string>;
 
   let i = 0;
   while (i < fmLines.length) {
@@ -43,6 +45,9 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
       throw new Error(`Invalid frontmatter line ${i + 2}: "${line}"`);
     }
     const key = keyMatch[1] ?? "";
+    if (FORBIDDEN_KEYS.has(key)) {
+      throw new Error(`Forbidden frontmatter key '${key}' on line ${i + 2}.`);
+    }
     const rest = (keyMatch[2] ?? "").trim();
 
     if (key === "metadata" && rest === "") {
@@ -61,6 +66,9 @@ export function parseSkillFrontmatter(content: string): ParsedFrontmatter {
           throw new Error(`Invalid metadata line ${i + 2}: "${sub}"`);
         }
         const mKey = subMatch[1] ?? "";
+        if (FORBIDDEN_KEYS.has(mKey)) {
+          throw new Error(`Forbidden metadata key '${mKey}' on line ${i + 2}.`);
+        }
         const mVal = stripQuotes((subMatch[2] ?? "").trim());
         metadata[mKey] = mVal;
         i++;

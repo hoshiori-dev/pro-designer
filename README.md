@@ -104,7 +104,7 @@ flowchart LR
 | **4. Handoff** | Deliver clear specs without code bloat | Captures desktop/mobile screenshots and produces a structured handoff document mapping layout, tokens, motion, and edge cases. | Verified visual snapshots and concise `HANDOFF.md` specification |
 
 > [!TIP]
-> You do not have to run every stage from start to finish. Jump directly to `pds-visual-prototyper` if you already have a Theme Skill, or invoke the three Craft Skills independently on an existing codebase.
+> You do not have to run every stage from start to finish. Jump directly to `pds-visual-prototyper` if you already have a Theme Skill, or invoke the four Craft Skills independently on an existing codebase.
 
 ## What's Included
 
@@ -208,7 +208,7 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
 | Dependency | Requirement | Used For |
 | :--- | :--- | :--- |
 | **Node.js `>= 20`** *(or Bun `>= 1.1`)* | Required | Running bundled design-engineering tools and the optional MCP server |
-| **Playwright + Chromium** | Optional | Exporting 16:9 `palette-spec.png` cards, multi-viewport screenshots, and live DOM accessibility audits |
+| **Playwright + Chromium** | Optional | Sampling live websites and decoding non-PNG images in `pds-design-distiller`, exporting 16:9 `palette-spec.png` cards, multi-viewport screenshots, and live DOM accessibility audits |
 | **`OPENROUTER_API_KEY`** | Optional | Generating moodboards via `openrouter-image` on hosts that do not provide native image generation |
 
 ## License
