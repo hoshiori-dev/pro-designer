@@ -1,0 +1,1016 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const HELP_TEXT = `Usage:
+  node design-md.mjs lint --file <DESIGN.md>
+  node design-md.mjs diff --before <v1.md> --after <v2.md>
+  node design-md.mjs export --file <DESIGN.md> --format <dtcg|css-tailwind|json-tailwind|css-vars> [--out <file>]
+  node design-md.mjs scaffold --name <theme-name> --out <DESIGN.md> [--palette <palette.json>]
+
+Validate, compare, scaffold, and export Google Labs DESIGN.md specifications without network calls.
+
+Example:
+  node design-md.mjs lint --file ./my-theme/DESIGN.md
+`;
+
+const ALLOWED_TOP_KEYS = new Set([
+  "version",
+  "name",
+  "description",
+  "omitted",
+  "colors",
+  "typography",
+  "rounded",
+  "spacing",
+  "motion",
+  "components",
+]);
+
+const CANONICAL_SECTIONS = [
+  ["overview", "brand & style"],
+  ["colors"],
+  ["typography"],
+  ["layout", "layout & spacing"],
+  ["elevation & depth", "elevation"],
+  ["shapes"],
+  ["motion & micro-interaction", "motion & micro-interactions", "motion"],
+  ["voice & content strategy"],
+  ["components"],
+  ["do's and don'ts", "dos and donts"],
+];
+
+const ALLOWED_COMPONENT_PROPS = new Set([
+  "backgroundColor",
+  "textColor",
+  "typography",
+  "rounded",
+  "padding",
+  "size",
+  "height",
+  "width",
+]);
+
+function round(n, digits = 2) {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function stripYamlComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && line[i - 1] !== "\\") inDouble = !inDouble;
+    else if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseScalar(raw) {
+  const s = raw.trim();
+  if (!s) return "";
+  if (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    return s.slice(1, -1);
+  }
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s === "null" || s === "~") return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  if (s.startsWith("[") && s.endsWith("]")) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return [];
+    return inner.split(",").map((part) => parseScalar(part));
+  }
+  return s;
+}
+
+function splitKeyValue(text) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && text[i - 1] !== "\\") inDouble = !inDouble;
+    else if (
+      ch === ":" &&
+      !inSingle &&
+      !inDouble &&
+      (i + 1 === text.length || text[i + 1] === " ")
+    ) {
+      return [parseScalar(text.slice(0, i)).toString(), text.slice(i + 1).trim()];
+    }
+  }
+  return null;
+}
+
+function parseYamlBlock(yamlText) {
+  const rawLines = yamlText.split(/\r?\n/);
+  const tokens = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const clean = stripYamlComment(rawLines[i]).replace(/\s+$/, "");
+    if (!clean.trim()) continue;
+    const indent = clean.match(/^ */)[0].length;
+    tokens.push({ indent, text: clean.slice(indent), lineNo: i + 1 });
+  }
+  if (tokens.length === 0) return {};
+
+  let idx = 0;
+  function parseNode(minIndent, depth) {
+    if (depth > 22) throw new Error("YAML nesting exceeds maximum supported depth (20 levels).");
+    if (idx >= tokens.length) return {};
+    if (tokens[idx].text.startsWith("- ") || tokens[idx].text === "-") {
+      const list = [];
+      const listIndent = tokens[idx].indent;
+      while (
+        idx < tokens.length &&
+        tokens[idx].indent === listIndent &&
+        (tokens[idx].text.startsWith("- ") || tokens[idx].text === "-")
+      ) {
+        const rest = tokens[idx].text.slice(1).trim();
+        idx++;
+        if (!rest) {
+          list.push(
+            idx < tokens.length && tokens[idx].indent > listIndent
+              ? parseNode(listIndent + 1, depth + 1)
+              : null,
+          );
+          continue;
+        }
+        const kv = splitKeyValue(rest);
+        if (kv) {
+          const obj = {};
+          const [k, v] = kv;
+          obj[k] = v
+            ? parseScalar(v)
+            : idx < tokens.length && tokens[idx].indent > listIndent
+              ? parseNode(listIndent + 2, depth + 1)
+              : {};
+          if (idx < tokens.length && tokens[idx].indent > listIndent) {
+            Object.assign(obj, parseMap(tokens[idx].indent, depth + 1));
+          }
+          list.push(obj);
+        } else {
+          list.push(parseScalar(rest));
+        }
+      }
+      return list;
+    }
+    return parseMap(minIndent, depth);
+  }
+
+  function parseMap(expectedIndent, depth) {
+    const obj = {};
+    while (idx < tokens.length && tokens[idx].indent >= expectedIndent) {
+      const tok = tokens[idx];
+      if (tok.indent > expectedIndent) {
+        throw new Error(`Unexpected indentation near YAML line ${tok.lineNo}: '${tok.text}'.`);
+      }
+      if (tok.text.startsWith("- ") || tok.text === "-") break;
+      const kv = splitKeyValue(tok.text);
+      if (!kv) {
+        throw new Error(`Invalid YAML mapping near line ${tok.lineNo}: '${tok.text}'.`);
+      }
+      const [key, valRaw] = kv;
+      idx++;
+      if (valRaw !== "") {
+        obj[key] = parseScalar(valRaw);
+      } else if (idx < tokens.length && tokens[idx].indent > expectedIndent) {
+        obj[key] = parseNode(tokens[idx].indent, depth + 1);
+      } else {
+        obj[key] = {};
+      }
+    }
+    return obj;
+  }
+
+  return parseNode(tokens[0].indent, 0);
+}
+
+function parseDesignMarkdown(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  const yamlBlocks = [];
+  const h2Headings = [];
+  const proseLines = [];
+
+  let i = 0;
+  if (lines[0] === "---") {
+    let endIdx = -1;
+    for (let j = 1; j < lines.length; j++) {
+      if (lines[j] === "---") {
+        endIdx = j;
+        break;
+      }
+    }
+    if (endIdx !== -1) {
+      yamlBlocks.push({ source: "frontmatter", content: lines.slice(1, endIdx).join("\n") });
+      i = endIdx + 1;
+    }
+  }
+
+  let inFence = false;
+  let fenceLang = "";
+  let fenceBuf = [];
+
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = /^```([A-Za-z0-9_-]*)\s*$/.exec(line.trim());
+    if (fenceMatch && !inFence) {
+      inFence = true;
+      fenceLang = (fenceMatch[1] ?? "").toLowerCase();
+      fenceBuf = [];
+      continue;
+    }
+    if (line.trim() === "```" && inFence) {
+      if (fenceLang === "yaml" || fenceLang === "yml") {
+        yamlBlocks.push({
+          source: `yaml-block-${yamlBlocks.length + 1}`,
+          content: fenceBuf.join("\n"),
+        });
+      }
+      inFence = false;
+      fenceLang = "";
+      fenceBuf = [];
+      continue;
+    }
+    if (inFence) {
+      fenceBuf.push(line);
+      continue;
+    }
+
+    const h2Match = /^##\s+(.+?)\s*$/.exec(line);
+    if (h2Match) {
+      h2Headings.push(h2Match[1]);
+    }
+    proseLines.push(line);
+  }
+
+  return { yamlBlocks, h2Headings, proseText: proseLines.join("\n") };
+}
+
+function slugifyHeading(text) {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, "")
+    .replace(/\s+/g, "-");
+}
+
+function parseColorToLinear(value) {
+  if (typeof value !== "string") return null;
+  const s = value.trim().toLowerCase();
+  const named = {
+    white: "#ffffff",
+    black: "#000000",
+    red: "#ff0000",
+    blue: "#0000ff",
+    green: "#008000",
+  };
+  const hexVal = named[s] ?? s;
+
+  const srgbToLin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  if (/^#[0-9a-f]{3}$/.test(hexVal) || /^#[0-9a-f]{6}$/.test(hexVal)) {
+    const full =
+      hexVal.length === 4
+        ? `#${hexVal[1]}${hexVal[1]}${hexVal[2]}${hexVal[2]}${hexVal[3]}${hexVal[3]}`
+        : hexVal;
+    const r = Number.parseInt(full.slice(1, 3), 16) / 255;
+    const g = Number.parseInt(full.slice(3, 5), 16) / 255;
+    const b = Number.parseInt(full.slice(5, 7), 16) / 255;
+    return [srgbToLin(r), srgbToLin(g), srgbToLin(b)];
+  }
+  const rgbMatch = /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/.exec(s);
+  if (rgbMatch) {
+    return [
+      srgbToLin(Number(rgbMatch[1]) / 255),
+      srgbToLin(Number(rgbMatch[2]) / 255),
+      srgbToLin(Number(rgbMatch[3]) / 255),
+    ];
+  }
+  const oklchMatch = /^oklch\(\s*([0-9.]+)(%?)\s+([0-9.]+)\s+([0-9.]+)/.exec(s);
+  if (oklchMatch) {
+    const L = oklchMatch[2] === "%" ? Number(oklchMatch[1]) / 100 : Number(oklchMatch[1]);
+    const C = Number(oklchMatch[3]);
+    const H = (Number(oklchMatch[4]) * Math.PI) / 180;
+    const a = C * Math.cos(H);
+    const b = C * Math.sin(H);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const sk = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+      Math.max(0, Math.min(1, +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * sk)),
+      Math.max(0, Math.min(1, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * sk)),
+      Math.max(0, Math.min(1, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * sk)),
+    ];
+  }
+  return null;
+}
+
+function wcagRatio(lin1, lin2) {
+  const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const l1 = lum(lin1);
+  const l2 = lum(lin2);
+  return round((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05), 2);
+}
+
+function flattenLeaves(obj, prefix = [], out = [], seenCssNames = new Map(), collisions = []) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const nextPath = [...prefix, k];
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      if (prefix[0] === "typography" && ("fontFamily" in v || "fontSize" in v)) {
+        out.push({ path: nextPath.join("."), value: v, isCompositeTypography: true });
+      } else if (prefix[0] === "motion" && ("duration" in v || "timingFunction" in v)) {
+        out.push({ path: nextPath.join("."), value: v, isCompositeMotion: true });
+      } else {
+        flattenLeaves(v, nextPath, out, seenCssNames, collisions);
+      }
+    } else {
+      const dotPath = nextPath.join(".");
+      const normCss = `${nextPath[0]}/${nextPath.slice(1).join("-").toLowerCase()}`;
+      if (seenCssNames.has(normCss) && seenCssNames.get(normCss) !== dotPath) {
+        collisions.push({ first: seenCssNames.get(normCss), second: dotPath, normCss });
+      } else {
+        seenCssNames.set(normCss, dotPath);
+      }
+      out.push({ path: dotPath, value: v });
+    }
+  }
+  return out;
+}
+
+function getByDotPath(tree, dotPath) {
+  let cur = tree;
+  for (const seg of dotPath.split(".")) {
+    if (!cur || typeof cur !== "object" || !(seg in cur)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+}
+
+function lintDesignDocument(filePath, markdown) {
+  const findings = [];
+  const add = (severity, rule, loc, message) => {
+    findings.push({ severity, rule, path: loc, message });
+  };
+
+  const { yamlBlocks, h2Headings, proseText } = parseDesignMarkdown(markdown);
+  const merged = {};
+
+  for (const block of yamlBlocks) {
+    let parsed;
+    try {
+      parsed = parseYamlBlock(block.content);
+    } catch (err) {
+      add("error", "yaml-syntax", block.source, err instanceof Error ? err.message : String(err));
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      add("error", "yaml-root", block.source, "Top-level YAML must be a mapping object.");
+      continue;
+    }
+    for (const [k, v] of Object.entries(parsed)) {
+      if (k in merged) {
+        add(
+          "error",
+          "duplicate-top-key",
+          k,
+          `Top-level YAML key '${k}' is defined more than once.`,
+        );
+      } else {
+        merged[k] = v;
+      }
+      if (!ALLOWED_TOP_KEYS.has(k)) {
+        add("error", "unknown-top-key", k, `Unsupported top-level schema key '${k}'.`);
+      }
+    }
+  }
+
+  if (typeof merged.name !== "string" || !merged.name.trim()) {
+    add("error", "missing-name", "name", "Required top-level 'name' field is missing or empty.");
+  }
+
+  const omittedSet = new Set();
+  if (Array.isArray(merged.omitted)) {
+    for (const item of merged.omitted) {
+      if (typeof item === "string") omittedSet.add(item.toLowerCase());
+      else if (item && typeof item === "object" && typeof item.section === "string") {
+        omittedSet.add(item.section.toLowerCase());
+      }
+    }
+  }
+
+  if (!omittedSet.has("colors")) {
+    const colorsObj = merged.colors;
+    const hasPrimary =
+      colorsObj &&
+      typeof colorsObj === "object" &&
+      ("primary" in colorsObj ||
+        Object.values(colorsObj).some((sub) => sub && typeof sub === "object" && "primary" in sub));
+    if (!hasPrimary) {
+      add(
+        "error",
+        "missing-primary-color",
+        "colors.primary",
+        "colors must define at least a 'primary' token (at top level or inside a group) unless 'colors' is listed in omitted.",
+      );
+    }
+  }
+
+  // Flatten and detect CSS name collisions in token groups
+  const flatTokens = [];
+  for (const cat of ["colors", "typography", "rounded", "spacing", "motion"]) {
+    if (merged[cat] && typeof merged[cat] === "object") {
+      const collisions = [];
+      flattenLeaves(merged[cat], [cat], flatTokens, new Map(), collisions);
+      for (const c of collisions) {
+        add(
+          "error",
+          "token-name-collision",
+          c.second,
+          `Flattened token '${c.second}' collides with '${c.first}' (${c.normCss}).`,
+        );
+      }
+    }
+  }
+
+  // Validate token references across all token values
+  const resolveRefValue = (rawVal, allowComposite, loc) => {
+    if (typeof rawVal !== "string") return rawVal;
+    const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(rawVal.trim());
+    if (!m) return rawVal;
+    const refPath = m[1];
+    const target = getByDotPath(merged, refPath);
+    if (target === undefined) {
+      add("error", "broken-token-ref", loc, `Token reference '{${refPath}}' does not exist.`);
+      return null;
+    }
+    if (target && typeof target === "object") {
+      const isCompositeType =
+        refPath.startsWith("typography.") && ("fontFamily" in target || "fontSize" in target);
+      if (!(allowComposite && isCompositeType)) {
+        add(
+          "error",
+          "group-token-ref",
+          loc,
+          `Token reference '{${refPath}}' points to a group rather than a primitive token value.`,
+        );
+        return null;
+      }
+    }
+    return typeof target === "string" ? resolveRefValue(target, allowComposite, loc) : target;
+  };
+
+  for (const tok of flatTokens) {
+    if (typeof tok.value === "string") resolveRefValue(tok.value, false, tok.path);
+    else if (tok.value && typeof tok.value === "object") {
+      for (const [subK, subV] of Object.entries(tok.value)) {
+        if (typeof subV === "string") resolveRefValue(subV, false, `${tok.path}.${subK}`);
+      }
+    }
+  }
+
+  // Validate components & WCAG contrast
+  if (merged.components && typeof merged.components === "object") {
+    for (const [compName, compDef] of Object.entries(merged.components)) {
+      if (!compDef || typeof compDef !== "object") continue;
+      const resolved = {};
+      for (const [prop, val] of Object.entries(compDef)) {
+        const loc = `components.${compName}.${prop}`;
+        if (!ALLOWED_COMPONENT_PROPS.has(prop)) {
+          add("warning", "unknown-component-prop", loc, `Unknown component property '${prop}'.`);
+        }
+        resolved[prop] = resolveRefValue(val, true, loc);
+      }
+      if (resolved.textColor && resolved.backgroundColor) {
+        const fg = parseColorToLinear(String(resolved.textColor));
+        const bg = parseColorToLinear(String(resolved.backgroundColor));
+        if (fg && bg) {
+          const ratio = wcagRatio(fg, bg);
+          add(
+            ratio < 4.5 ? "warning" : "info",
+            "component-contrast",
+            `components.${compName}`,
+            `textColor (${resolved.textColor}) on backgroundColor (${resolved.backgroundColor}) contrast ratio is ${ratio}:1.`,
+          );
+        }
+      }
+    }
+  }
+
+  // Validate section duplicates and canonical relative order
+  const seenSections = new Set();
+  let lastOrderIdx = -1;
+  for (const heading of h2Headings) {
+    const norm = heading.trim().toLowerCase();
+    if (seenSections.has(norm)) {
+      add(
+        "error",
+        "duplicate-section",
+        `## ${heading}`,
+        `Duplicate section heading '## ${heading}'.`,
+      );
+      continue;
+    }
+    seenSections.add(norm);
+    const canonIdx = CANONICAL_SECTIONS.findIndex((aliases) => aliases.includes(norm));
+    if (canonIdx !== -1) {
+      if (canonIdx < lastOrderIdx) {
+        add(
+          "error",
+          "section-order",
+          `## ${heading}`,
+          `Section '## ${heading}' appears out of canonical DESIGN.md section order.`,
+        );
+      } else {
+        lastOrderIdx = canonIdx;
+      }
+    }
+  }
+
+  // Validate external @-references inside inline code spans
+  const docDir = path.dirname(path.resolve(filePath));
+  const codeSpanRe = /`([^`\n]+)`/g;
+  for (const match of proseText.matchAll(codeSpanRe)) {
+    const inner = match[1].trim();
+    const refMatch = /^@(\/?[A-Za-z0-9._/-]+\.[A-Za-z0-9]+)(?:#([^\s]+))?$/.exec(inner);
+    if (!refMatch) continue;
+    const relTarget = refMatch[1];
+    const fragment = refMatch[2];
+    if (relTarget.startsWith("/")) {
+      add("error", "broken-ref", inner, `External reference '${inner}' must not start with '/'.`);
+      continue;
+    }
+    const resolvedTarget = path.resolve(docDir, relTarget);
+    const relFromRoot = path.relative(docDir, resolvedTarget);
+    if (relFromRoot.startsWith("..") || path.isAbsolute(relFromRoot)) {
+      add(
+        "error",
+        "broken-ref",
+        inner,
+        `External reference '${inner}' escapes DESIGN.md directory.`,
+      );
+      continue;
+    }
+    if (!existsSync(resolvedTarget)) {
+      add("warning", "broken-ref", inner, `Referenced file not found: ${relTarget}`);
+      continue;
+    }
+    if (fragment) {
+      const ext = path.extname(relTarget).toLowerCase();
+      if (ext === ".md" || ext === ".markdown") {
+        const targetText = readFileSync(resolvedTarget, "utf8");
+        const slugs = new Set(
+          targetText
+            .split(/\r?\n/)
+            .map((line) => /^#{1,6}\s+(.+?)\s*$/.exec(line)?.[1])
+            .filter(Boolean)
+            .map((h) => slugifyHeading(h)),
+        );
+        if (!slugs.has(slugifyHeading(fragment))) {
+          add(
+            "warning",
+            "broken-ref",
+            inner,
+            `Heading anchor '#${fragment}' not found in ${relTarget}.`,
+          );
+        }
+      }
+    }
+  }
+
+  const summary = {
+    errors: findings.filter((f) => f.severity === "error").length,
+    warnings: findings.filter((f) => f.severity === "warning").length,
+    infos: findings.filter((f) => f.severity === "info").length,
+  };
+  return { ok: summary.errors === 0, summary, findings, tokens: merged, flatTokens };
+}
+
+function collectGroupLeafMap(tree, category) {
+  const map = new Map();
+  const list = [];
+  if (tree[category] && typeof tree[category] === "object") {
+    if (category === "components") {
+      for (const [k, v] of Object.entries(tree.components)) {
+        map.set(k, JSON.stringify(v));
+      }
+      return map;
+    }
+    flattenLeaves(tree[category], [category], list);
+    for (const item of list) {
+      map.set(item.path.slice(category.length + 1), JSON.stringify(item.value));
+    }
+  }
+  return map;
+}
+
+function diffDocuments(beforePath, beforeMd, afterPath, afterMd) {
+  const beforeRes = lintDesignDocument(beforePath, beforeMd);
+  const afterRes = lintDesignDocument(afterPath, afterMd);
+  const categories = ["colors", "typography", "rounded", "spacing", "motion", "components"];
+  const tokens = {};
+
+  for (const cat of categories) {
+    const a = collectGroupLeafMap(beforeRes.tokens, cat);
+    const b = collectGroupLeafMap(afterRes.tokens, cat);
+    const added = [];
+    const removed = [];
+    const modified = [];
+    for (const [k, v] of b.entries()) {
+      if (!a.has(k)) added.push(k);
+      else if (a.get(k) !== v) modified.push(k);
+    }
+    for (const k of a.keys()) {
+      if (!b.has(k)) removed.push(k);
+    }
+    tokens[cat] = { added: added.sort(), removed: removed.sort(), modified: modified.sort() };
+  }
+
+  const deltaErrors = afterRes.summary.errors - beforeRes.summary.errors;
+  const deltaWarnings = afterRes.summary.warnings - beforeRes.summary.warnings;
+  const regression = deltaErrors > 0 || deltaWarnings > 0;
+  return {
+    ok: !regression && afterRes.summary.errors === 0,
+    tokens,
+    findings: {
+      before: beforeRes.summary,
+      after: afterRes.summary,
+      delta: { errors: deltaErrors, warnings: deltaWarnings },
+    },
+    regression,
+  };
+}
+
+function resolveAllStrings(tree, value) {
+  if (typeof value !== "string") return value;
+  const m = /^\{([A-Za-z0-9_.-]+)\}$/.exec(value.trim());
+  if (!m) return value;
+  const target = getByDotPath(tree, m[1]);
+  return target === undefined ? value : resolveAllStrings(tree, target);
+}
+
+function exportTokens(tree, format) {
+  const colors = [];
+  const spacing = [];
+  const rounded = [];
+  const typography = [];
+  const motion = [];
+  if (tree.colors) flattenLeaves(tree.colors, ["colors"], colors);
+  if (tree.spacing) flattenLeaves(tree.spacing, ["spacing"], spacing);
+  if (tree.rounded) flattenLeaves(tree.rounded, ["rounded"], rounded);
+  if (tree.typography) flattenLeaves(tree.typography, ["typography"], typography);
+  if (tree.motion) flattenLeaves(tree.motion, ["motion"], motion);
+
+  if (format === "dtcg") {
+    const out = {};
+    const assignPath = (dotPath, val, type) => {
+      const segs = dotPath.split(".");
+      let cur = out;
+      for (let i = 0; i < segs.length - 1; i++) {
+        cur[segs[i]] ??= {};
+        cur = cur[segs[i]];
+      }
+      cur[segs[segs.length - 1]] = { $type: type, $value: resolveAllStrings(tree, val) };
+    };
+    for (const t of colors) assignPath(t.path, t.value, "color");
+    for (const t of spacing) assignPath(t.path, t.value, "dimension");
+    for (const t of rounded) assignPath(t.path, t.value, "dimension");
+    for (const t of typography) assignPath(t.path, t.value, "typography");
+    for (const t of motion) assignPath(t.path, t.value, "transition");
+    return {
+      content: `${JSON.stringify(out, null, 2)}\n`,
+      tokenCount:
+        colors.length + spacing.length + rounded.length + typography.length + motion.length,
+    };
+  }
+
+  if (format === "json-tailwind") {
+    const colorMap = {};
+    for (const t of colors)
+      colorMap[t.path.slice("colors.".length).replaceAll(".", "-")] = resolveAllStrings(
+        tree,
+        t.value,
+      );
+    const radiusMap = {};
+    for (const t of rounded)
+      radiusMap[t.path.slice("rounded.".length).replaceAll(".", "-")] = resolveAllStrings(
+        tree,
+        t.value,
+      );
+    const spaceMap = {};
+    for (const t of spacing)
+      spaceMap[t.path.slice("spacing.".length).replaceAll(".", "-")] = resolveAllStrings(
+        tree,
+        t.value,
+      );
+    return {
+      content: `${JSON.stringify({ theme: { extend: { colors: colorMap, borderRadius: radiusMap, spacing: spaceMap } } }, null, 2)}\n`,
+      tokenCount: colors.length + rounded.length + spacing.length,
+    };
+  }
+
+  if (format === "css-tailwind" || format === "css-vars") {
+    const lines = [format === "css-tailwind" ? "@theme {" : ":root {"];
+    for (const t of colors) {
+      lines.push(
+        `  --color-${t.path.slice("colors.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+      );
+    }
+    for (const t of spacing) {
+      lines.push(
+        `  --spacing-${t.path.slice("spacing.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+      );
+    }
+    for (const t of rounded) {
+      lines.push(
+        `  --radius-${t.path.slice("rounded.".length).replaceAll(".", "-")}: ${resolveAllStrings(tree, t.value)};`,
+      );
+    }
+    lines.push("}");
+    return {
+      content: `${lines.join("\n")}\n`,
+      tokenCount: colors.length + spacing.length + rounded.length,
+    };
+  }
+
+  throw new Error(
+    `Unsupported export format '${format}'. Use dtcg, css-tailwind, json-tailwind, or css-vars.`,
+  );
+}
+
+function buildScaffold(name, palette) {
+  const p = palette?.roles;
+  const oklchStr = (r) => (r?.oklch ? `oklch(${r.oklch.l} ${r.oklch.c} ${r.oklch.h})` : null);
+  const primary = oklchStr(p?.primaryAccent) ?? "#1A1C1E";
+  const secondary = oklchStr(p?.secondaryHighlight) ?? "#6C7278";
+  const neutral = oklchStr(p?.canvas) ?? "#F7F5F2";
+  const surface = oklchStr(p?.surface) ?? "#FFFFFF";
+  const ink = oklchStr(p?.ink) ?? "#14161D";
+
+  return `---
+version: alpha
+name: "${name}"
+description: "Structured design system specification."
+omitted:
+  - section: components
+    reason: "Define component-level tokens once host UI primitives are selected."
+---
+
+# ${name} Design System
+
+## Overview
+
+Define the aesthetic north star, intended audience, and emotional tone here.
+
+## Colors
+
+\`\`\`yaml
+colors:
+  primary: "${primary}"
+  secondary: "${secondary}"
+  neutral: "${neutral}"
+  canvas: "${neutral}"
+  surface: "${surface}"
+  ink: "${ink}"
+\`\`\`
+
+## Typography
+
+\`\`\`yaml
+typography:
+  headline-lg:
+    fontFamily: "Inter"
+    fontSize: 40px
+    fontWeight: 600
+    lineHeight: 1.15
+    letterSpacing: -0.02em
+  body-md:
+    fontFamily: "Inter"
+    fontSize: 16px
+    fontWeight: 400
+    lineHeight: 1.6
+\`\`\`
+
+## Layout
+
+\`\`\`yaml
+spacing:
+  xs: 4px
+  sm: 8px
+  md: 16px
+  lg: 24px
+  xl: 48px
+\`\`\`
+
+## Elevation & Depth
+
+Specify shadow vs. hairline-border elevation hierarchy.
+
+## Shapes
+
+\`\`\`yaml
+rounded:
+  sm: 4px
+  md: 8px
+  lg: 12px
+\`\`\`
+
+## Motion & Micro-interaction
+
+\`\`\`yaml
+motion:
+  state-change:
+    duration: 120ms
+    delay: 0ms
+    timingFunction: ease-out
+  surface-enter:
+    duration: 240ms
+    delay: 0ms
+    timingFunction: cubic-bezier(0.2, 0, 0, 1)
+\`\`\`
+
+## Voice & Content Strategy
+
+Specify UI tone, capitalization, button action phrasing, and empty/error states.
+
+## Do's and Don'ts
+
+- Do maintain APCA / WCAG contrast thresholds across foreground and surface pairs.
+- Don't bypass design tokens with ad-hoc inline colors or spacing literals.
+`;
+}
+
+function parseArgs(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(HELP_TEXT);
+    process.exit(0);
+  }
+  const cmd = argv[0];
+  if (!cmd || cmd.startsWith("-")) {
+    process.stderr.write(
+      "Usage error: subcommand (lint|diff|export|scaffold) is required. Run with --help.\n",
+    );
+    process.exit(2);
+  }
+  const flags = {};
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      process.stderr.write(`Unknown argument '${arg}'. Run with --help.\n`);
+      process.exit(2);
+    }
+    const key = arg.slice(2);
+    const val = argv[++i];
+    if (!val || val.startsWith("--")) {
+      process.stderr.write(`Flag '${arg}' requires a value.\n`);
+      process.exit(2);
+    }
+    flags[key] = val;
+  }
+  return { cmd, flags };
+}
+
+function main() {
+  const { cmd, flags } = parseArgs(process.argv.slice(2));
+  const allowedFlags = {
+    lint: new Set(["file"]),
+    diff: new Set(["before", "after"]),
+    export: new Set(["file", "format", "out"]),
+    scaffold: new Set(["name", "out", "palette"]),
+  }[cmd];
+  if (!allowedFlags) {
+    process.stderr.write(`Unknown subcommand '${cmd}'. Run with --help.\n`);
+    process.exit(2);
+  }
+  for (const k of Object.keys(flags)) {
+    if (!allowedFlags.has(k)) {
+      process.stderr.write(`Unknown flag '--${k}' for '${cmd}'. Run with --help.\n`);
+      process.exit(2);
+    }
+  }
+
+  if (cmd === "lint") {
+    if (!flags.file) {
+      process.stderr.write("Usage error: lint requires --file <DESIGN.md>.\n");
+      process.exit(2);
+    }
+    const target = path.resolve(flags.file);
+    if (!existsSync(target)) {
+      process.stderr.write(`DESIGN.md not found: ${target}\n`);
+      process.exit(1);
+    }
+    const res = lintDesignDocument(target, readFileSync(target, "utf8"));
+    const payload = {
+      ok: res.ok,
+      file: target,
+      summary: res.summary,
+      findings: res.findings.slice(0, 40),
+    };
+    process.stdout.write(`${JSON.stringify(payload)}\n`);
+    if (!res.ok) {
+      for (const f of res.findings.filter((x) => x.severity === "error")) {
+        process.stderr.write(`lint FAIL [${f.rule}] ${f.path}: ${f.message}\n`);
+      }
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (cmd === "diff") {
+    if (!flags.before || !flags.after) {
+      process.stderr.write("Usage error: diff requires --before <v1.md> and --after <v2.md>.\n");
+      process.exit(2);
+    }
+    const bPath = path.resolve(flags.before);
+    const aPath = path.resolve(flags.after);
+    if (!existsSync(bPath) || !existsSync(aPath)) {
+      process.stderr.write("Both --before and --after DESIGN.md files must exist.\n");
+      process.exit(1);
+    }
+    const res = diffDocuments(
+      bPath,
+      readFileSync(bPath, "utf8"),
+      aPath,
+      readFileSync(aPath, "utf8"),
+    );
+    process.stdout.write(`${JSON.stringify(res)}\n`);
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
+  if (cmd === "export") {
+    if (!flags.file || !flags.format) {
+      process.stderr.write(
+        "Usage error: export requires --file <DESIGN.md> and --format <dtcg|css-tailwind|json-tailwind|css-vars>.\n",
+      );
+      process.exit(2);
+    }
+    const target = path.resolve(flags.file);
+    if (!existsSync(target)) {
+      process.stderr.write(`DESIGN.md not found: ${target}\n`);
+      process.exit(1);
+    }
+    const lintRes = lintDesignDocument(target, readFileSync(target, "utf8"));
+    if (!lintRes.ok) {
+      process.stderr.write(
+        `Cannot export invalid DESIGN.md (${lintRes.summary.errors} errors). Run lint first.\n`,
+      );
+      process.exit(1);
+    }
+    let exported;
+    try {
+      exported = exportTokens(lintRes.tokens, flags.format);
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(2);
+    }
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      mkdirSync(path.dirname(outPath), { recursive: true });
+      writeFileSync(outPath, exported.content);
+      process.stdout.write(
+        `${JSON.stringify({ ok: true, format: flags.format, out: outPath, tokenCount: exported.tokenCount })}\n`,
+      );
+      return;
+    }
+    const bounded =
+      exported.content.length > 8500
+        ? `${exported.content.slice(0, 8500)}\n/* ...truncated; pass --out <file> for full export... */\n`
+        : exported.content;
+    process.stdout.write(
+      `${JSON.stringify({ ok: true, format: flags.format, tokenCount: exported.tokenCount, content: bounded })}\n`,
+    );
+    return;
+  }
+
+  if (cmd === "scaffold") {
+    if (!flags.name || !flags.out) {
+      process.stderr.write(
+        "Usage error: scaffold requires --name <theme-name> and --out <DESIGN.md>.\n",
+      );
+      process.exit(2);
+    }
+    let palette = null;
+    if (flags.palette) {
+      const pPath = path.resolve(flags.palette);
+      if (!existsSync(pPath)) {
+        process.stderr.write(`palette.json not found: ${pPath}\n`);
+        process.exit(1);
+      }
+      palette = JSON.parse(readFileSync(pPath, "utf8"));
+    }
+    const outPath = path.resolve(flags.out);
+    mkdirSync(path.dirname(outPath), { recursive: true });
+    writeFileSync(outPath, buildScaffold(flags.name, palette));
+    process.stdout.write(`${JSON.stringify({ ok: true, out: outPath, name: flags.name })}\n`);
+  }
+}
+
+main();

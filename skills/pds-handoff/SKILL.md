@@ -1,0 +1,38 @@
+---
+name: pds-handoff
+description: "Captures multi-viewport prototype screenshots and writes + verifies .pro-designer/handoff/<view>/HANDOFF.md as a logical Chinese Wall for production engineering. Use after a visual prototype is approved. Not for writing prototypes (pds-visual-prototyper) or packaging themes (pds-theme-compiler)."
+license: Apache-2.0
+compatibility: Requires Node.js >= 20; Playwright Chromium required for live screenshot capture.
+---
+
+# Visual Handoff & Chinese Wall (Step 5 -> 6)
+
+Translate an approved `/_visual_prototypes/` view into a specification-only handoff bundle so production features are engineered cleanly rather than copy-pasted from flat prototype DOM trees.
+
+## Procedure
+
+1. Capture multi-viewport and interactive state screenshots into `.pro-designer/handoff/<view-name>/snapshots/` via [capture-and-verify.mjs](scripts/capture-and-verify.mjs) (`--help` for flags):
+
+   ```bash
+   node "${PLUGIN_ROOT}/skills/pds-handoff/scripts/capture-and-verify.mjs" capture \
+     --url <local-prototype-url> \
+     --handoff-dir .pro-designer/handoff/<view-name>
+   ```
+
+   (If Playwright Chromium is unavailable, capture or save `snapshots/*.png` manually and proceed to verification.)
+2. Write `.pro-designer/handoff/<view-name>/HANDOFF.md` containing exactly these five sections:
+   - **Visual Truth Snapshots:** relative links to `snapshots/*.png` (desktop, mobile, hover/focus/active states) and key visual notes.
+   - **Verified Stack & Base Primitives:** exact import paths of project UI primitives and helpers verified compatible during prototyping.
+   - **Layout & Token Mapping:** semantic region breakdown (Grid/Flex structure, responsive collapse, bound Theme Skill tokens).
+   - **Motion & Material Parameter Dictionary:** tuned numeric parameters (spring `{ stiffness, damping, mass }`, bezier curves, durations, or Three.js light/PBR values).
+   - **Unprototyped Edge-Case Fallback:** instruct production developers to derive empty/error/loading states from the mounted Theme Skill's rationale and tokens rather than inspecting `/_visual_prototypes/`.
+3. **Source-tree ban:** never paste HTML, JSX, Vue, or Svelte tag trees longer than 3 lines into `HANDOFF.md`; express structure through layout/token mapping instead. Never invoke Google Stitch or Claude Design MCPs during handoff or production.
+4. Run the compliance gate before marking handoff ready:
+
+   ```bash
+   node "${PLUGIN_ROOT}/skills/pds-handoff/scripts/capture-and-verify.mjs" verify \
+     --handoff-dir .pro-designer/handoff/<view-name>
+   ```
+5. Leave the production execution setup (fresh session, subagent, or current session) to the designer; never delete `/_visual_prototypes/` without explicit designer request.
+
+Done when: `snapshots/*.png` and `HANDOFF.md` exist and `capture-and-verify.mjs verify` exits `0`.

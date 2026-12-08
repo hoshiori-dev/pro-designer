@@ -1,0 +1,25 @@
+# pds-design-distiller Specification
+
+## Purpose
+
+Distills existing graphic/print images or web pages into measured Oklch, typographic, and spatial telemetry plus inferred design philosophy, blends the designer's creative twists, and seeds `.pro-designer/workspace/` as an entry into `pds-theme-explorer` without pixel copying.
+
+## Requirements
+
+### Requirement: Measured Reference Telemetry Without Cross-Reference Pixel Averaging
+
+`distill-reference.mjs image` and `distill-reference.mjs web` SHALL extract deterministic Oklch color roles, area weights, APCA/WCAG contrast metrics, and spatial/typographic measurements while keeping multi-image reference palettes separate, halting immediately with exit `1` if a live URL is gated by anti-bot or CAPTCHA challenges.
+
+#### Scenario: Multi-image distillation keeps palettes separate and avoids pixel blending
+
+- **WHEN** `distill-reference.mjs image` runs on two comma-separated PNG references
+- **THEN** `telemetry.json` preserves separate `references[0]` and `references[1]` palettes alongside shared structural invariant ranges
+
+### Requirement: Derivative Workspace Seeding and Reference Isolation
+
+`distill-reference.mjs seed-workspace` SHALL translate distilled telemetry and optional mutations (`--hue-shift`, `--flip-polarity`, `--polarity`) into a valid `.pro-designer/workspace/palette.json` while isolating raw reference inputs inside `.pro-designer/workspace/_references/`.
+
+#### Scenario: Seeded palette passes palette-engine validation after mutation
+
+- **WHEN** `distill-reference.mjs seed-workspace` runs with `--hue-shift 35 --flip-polarity`
+- **THEN** the emitted `palette.json` passes `palette-engine.mjs validate` with APCA contrast preserved and `_references/` isolated in the workspace

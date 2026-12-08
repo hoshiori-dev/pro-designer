@@ -1,0 +1,6 @@
+schema: spec-driven
+
+context: |
+  Shipped skills/ and mcp/ pair 1-to-1 with openspec/specs/{skills,mcp}/<name>/spec.md.
+  Internal scripts/, .agents/, .github/, and docs skip spec proposals.
+  Workflow skills use the pds-* prefix; functional craft skills use effect-descriptive names and execute deterministic mechanics without making subjective aesthetic decisions.
