@@ -77,13 +77,29 @@ function buildThemeCss(palette) {
   return `${lines.join("\n")}\n`;
 }
 
-function buildDesignMd(themeName, palette, decisionsText) {
+function demoteHeadings(markdown) {
+  return markdown
+    .split(/\r?\n/)
+    .map((line) => (/^#{1,4}\s/.test(line) ? `##${line}` : line))
+    .join("\n")
+    .trim();
+}
+
+function buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec) {
   const roleRows = Object.entries(palette.roles)
     .map(
       ([role, data]) =>
         `| \`${role}\` | ${Math.round(data.weight * 100)}% | \`${formatOklch(data.oklch)}\` | \`${data.srgbHex}\`${data.srgbClipped ? " (P3 gamut-mapped)" : ""} |`,
     )
     .join("\n");
+
+  const bodyDecisions = decisionsText.trim()
+    ? demoteHeadings(decisionsText)
+    : "Distilled from .pro-designer/workspace/aesthetic-decisions.md.";
+
+  const specLine = hasPaletteSpec
+    ? "- Palette Spec Card: [visuals/palette-spec.png](./visuals/palette-spec.png)"
+    : "- Palette Spec Card: `visuals/palette-spec.png` (pending `render-palette-card.mjs` export)";
 
   return `# ${themeName} Design System
 
@@ -101,12 +117,12 @@ ${roleRows}
 
 ## Aesthetic Decisions & Rationale
 
-${decisionsText.trim() || "Distilled from .pro-designer/workspace/aesthetic-decisions.md."}
+${bodyDecisions}
 
 ## Visual Anchors
 
 - Moodboard: [visuals/moodboard.png](./visuals/moodboard.png)
-- Palette Spec Card: [visuals/palette-spec.png](./visuals/palette-spec.png)
+${specLine}
 - Tokens: [tokens/theme.css](./tokens/theme.css) and [tokens/palette.json](./tokens/palette.json)
 `;
 }
@@ -236,7 +252,11 @@ function main() {
     `${JSON.stringify(compiledPalette, null, 2)}\n`,
   );
   writeFileSync(path.join(outDir, "tokens", "theme.css"), buildThemeCss(palette));
-  writeFileSync(path.join(outDir, "DESIGN.md"), buildDesignMd(themeName, palette, decisionsText));
+  const hasPaletteSpec = existsSync(path.join(outDir, "visuals", "palette-spec.png"));
+  writeFileSync(
+    path.join(outDir, "DESIGN.md"),
+    buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec),
+  );
   copyFileSync(moodboardPath, path.join(outDir, "visuals", "moodboard.png"));
 
   const snapPath = path.join(wsDir, "style-snapshots.png");
