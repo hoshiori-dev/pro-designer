@@ -1,0 +1,15 @@
+Read this when opening a pull request, applying labels, or reviewing GitHub repository settings.
+
+# GitHub Platform Conventions
+
+- **Repository:** `hoshiori-dev/pro-designer` (public GitHub organization repository, default branch `main`).
+- **Branch & merge flow:** work on short-lived feature branches (`feat/*`, `fix/*`, `chore/*`, `docs/*`) and merge into `main` via Pull Request using **Squash Merge**; never push directly to `main`.
+- **Labels:** defined declaratively in [labels.yml](../../.github/labels.yml), preserving default issue labels plus `spec:proposed`, `spec:approved`, `spec:awaiting-archive`, and `harness:drift`.
+
+## Remote Settings Register (Human-Applied)
+
+| Setting           | Target Value                 | Status                                                  | Exact Command                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Labels sync       | Match `.github/labels.yml`   | Pending human go-ahead                                  | `gh label create spec:proposed --color 1d76db --description "OpenSpec delta proposed" && gh label create spec:approved --color 0e8a16 --description "Human approved OpenSpec delta" && gh label create spec:awaiting-archive --color fbca04 --description "Implemented, pending OpenSpec archive" && gh label create harness:drift --color d93f0b --description "Tracked harness drift"` |
+| Merge methods     | Squash merge only            | Pending human go-ahead                                  | `gh api -X PATCH repos/hoshiori-dev/pro-designer -f allow_merge_commit=false -f allow_rebase_merge=false -f allow_squash_merge=true`                                                                                                                                                                                                                                                     |
+| `main` protection | Require PR + `checks / gate` | Pending human go-ahead (apply after first green CI run) | `gh api -X PUT repos/hoshiori-dev/pro-designer/branches/main/protection -H "Accept: application/vnd.github+json" --input -`                                                                                                                                                                                                                                                              |

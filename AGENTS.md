@@ -25,6 +25,8 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 | Authoring, pruning, or evaluating shipped or internal skills            | [.agents/knowledge/skill-quality.md](.agents/knowledge/skill-quality.md) |
 | Verifying changes, debugging checks, or checking MCP/script smoke rules | [.agents/knowledge/verification.md](.agents/knowledge/verification.md)   |
 | Changing a check, hook, or CI file, or diagnosing a failing gate        | [.agents/knowledge/checks.md](.agents/knowledge/checks.md)               |
+| Committing, taking outward actions, or handling a refused action        | [.agents/knowledge/authority.md](.agents/knowledge/authority.md)         |
+| Opening PRs, managing labels, or reviewing GitHub settings              | [.agents/knowledge/platform.md](.agents/knowledge/platform.md)           |
 
 ## Validation
 
