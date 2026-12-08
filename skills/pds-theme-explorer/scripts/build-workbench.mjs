@@ -13,7 +13,27 @@ Example:
 `;
 
 function escapeHtml(s) {
-  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function safeHex(hex) {
+  return typeof hex === "string" && /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : "#262b38";
+}
+
+function encodeRelUrl(relPath) {
+  return relPath
+    .split("/")
+    .map((seg) => (seg === "." || seg === ".." ? seg : encodeURIComponent(seg)))
+    .join("/");
+}
+
+function toPosixRel(fromDir, targetPath) {
+  return path.relative(fromDir, targetPath).split(path.sep).join("/");
 }
 
 function main() {
@@ -26,9 +46,19 @@ function main() {
       process.stdout.write(HELP_TEXT);
       process.exit(0);
     } else if (arg === "--workspace") {
-      workspace = args[++i];
+      const val = args[++i];
+      if (!val || val.startsWith("--")) {
+        process.stderr.write("Usage error: --workspace requires a directory value.\n");
+        process.exit(2);
+      }
+      workspace = val;
     } else if (arg === "--out") {
-      out = args[++i];
+      const val = args[++i];
+      if (!val || val.startsWith("--")) {
+        process.stderr.write("Usage error: --out requires a file path.\n");
+        process.exit(2);
+      }
+      out = val;
     } else {
       process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
       process.exit(2);
@@ -42,6 +72,7 @@ function main() {
 
   const wsDir = path.resolve(workspace);
   const outPath = path.resolve(out ?? path.join(wsDir, "workbench.html"));
+  const outDir = path.dirname(outPath);
   const palettePath = path.join(wsDir, "palette.json");
   const decisionsPath = path.join(wsDir, "aesthetic-decisions.md");
   const sandboxDir = path.join(wsDir, "_cases_sandbox");
@@ -60,15 +91,18 @@ function main() {
       const preview =
         files.find((f) => f === "index.html") ??
         files.find((f) => f.endsWith(".html")) ??
-        files.find((f) => f.endsWith(".png")) ??
-        files.find((f) => f.endsWith(".mp4") || f.endsWith(".webm")) ??
+        files.find((f) => /\.(png|jpe?g|webp|svg)$/i.test(f)) ??
+        files.find((f) => /\.(mp4|webm)$/i.test(f)) ??
         files[0] ??
         "";
+      const previewAbs = preview ? path.join(caseDir, preview) : "";
+      const previewRel = previewAbs ? toPosixRel(outDir, previewAbs) : "";
       cases.push({
         id: entry.name,
-        previewRel: preview ? `_cases_sandbox/${entry.name}/${preview}` : "",
-        isImage: preview.endsWith(".png"),
+        previewRel,
+        isImage: /\.(png|jpe?g|webp|svg)$/i.test(preview),
         isHtml: preview.endsWith(".html"),
+        isVideo: /\.(mp4|webm)$/i.test(preview),
         files,
       });
     }
@@ -76,13 +110,17 @@ function main() {
 
   const swatchesHtml = palette?.roles
     ? Object.entries(palette.roles)
-        .map(
-          ([k, v]) =>
-            `<div style="flex:${v.weight};background:${escapeHtml(v.srgbHex)};padding:10px;border-radius:8px;min-width:110px">` +
+        .map(([k, v]) => {
+          const weight = Number.isFinite(Number(v.weight)) ? Number(v.weight) : 0.1;
+          const hex = safeHex(v.srgbHex);
+          const textCol = Number(v.oklch?.l ?? 0.5) >= 0.62 ? "#111827" : "#f8fafc";
+          return (
+            `<div style="flex:${weight};background:${hex};color:${textCol};padding:10px;border-radius:8px;min-width:110px">` +
             `<div style="font-size:11px;font-weight:700">${escapeHtml(k)}</div>` +
-            `<div style="font-size:11px;font-family:monospace">${escapeHtml(v.srgbHex)}</div>` +
-            `</div>`,
-        )
+            `<div style="font-size:11px;font-family:monospace">${escapeHtml(hex)}</div>` +
+            `</div>`
+          );
+        })
         .join("")
     : "<div>No palette.json yet</div>";
 
@@ -90,19 +128,25 @@ function main() {
     cases.length > 0
       ? cases
           .map((c) => {
+            const href = encodeRelUrl(c.previewRel);
             const media = c.isImage
-              ? `<img src="${escapeHtml(c.previewRel)}" alt="${escapeHtml(c.id)}" style="width:100%;height:260px;object-fit:cover;border-radius:8px" />`
-              : c.isHtml
-                ? `<iframe src="${escapeHtml(c.previewRel)}" style="width:100%;height:260px;border:0;border-radius:8px;background:#fff"></iframe>`
-                : `<div style="padding:16px;opacity:0.7">Preview file: ${escapeHtml(c.previewRel || "none")}</div>`;
+              ? `<img src="${escapeHtml(href)}" alt="${escapeHtml(c.id)}" style="width:100%;height:260px;object-fit:cover;border-radius:8px" />`
+              : c.isVideo
+                ? `<video controls loop muted playsinline src="${escapeHtml(href)}" style="width:100%;height:260px;border-radius:8px;background:#000"></video>`
+                : c.isHtml
+                  ? `<iframe sandbox="allow-scripts" src="${escapeHtml(href)}" style="width:100%;height:260px;border:0;border-radius:8px;background:#fff"></iframe>`
+                  : `<div style="padding:16px;opacity:0.7">Preview file: ${escapeHtml(c.previewRel || "none")}</div>`;
             return (
               `<article class="case-card"><div class="case-head"><strong>${escapeHtml(c.id)}</strong>` +
-              (c.previewRel ? `<a href="${escapeHtml(c.previewRel)}">Open</a>` : "") +
+              (c.previewRel ? `<a href="${escapeHtml(href)}">Open</a>` : "") +
               `</div>${media}<div class="files">Files: ${escapeHtml(c.files.join(", "))}</div></article>`
             );
           })
           .join("")
       : `<div class="empty">No cases built under _cases_sandbox/ yet.</div>`;
+
+  const moodRel = toPosixRel(outDir, path.join(wsDir, "moodboard.png"));
+  const studioRel = toPosixRel(outDir, path.join(wsDir, "studio.html"));
 
   const html = `<!doctype html>
 <html lang="en">
@@ -126,8 +170,8 @@ function main() {
   <header>
     <h1 style="margin:0;font-size:18px">Pro Designer — Cross-Medium Workbench</h1>
     <div style="display:flex;gap:14px">
-      ${existsSync(path.join(wsDir, "moodboard.png")) ? '<a href="./moodboard.png">moodboard.png</a>' : ""}
-      ${existsSync(path.join(wsDir, "studio.html")) ? '<a href="./studio.html">Open Oklch Studio</a>' : ""}
+      ${existsSync(path.join(wsDir, "moodboard.png")) ? `<a href="${escapeHtml(encodeRelUrl(moodRel))}">moodboard.png</a>` : ""}
+      ${existsSync(path.join(wsDir, "studio.html")) ? `<a href="${escapeHtml(encodeRelUrl(studioRel))}">Open Oklch Studio</a>` : ""}
     </div>
   </header>
   <section class="strip">${swatchesHtml}</section>
@@ -137,7 +181,7 @@ function main() {
 </html>
 `;
 
-  mkdirSync(path.dirname(outPath), { recursive: true });
+  mkdirSync(outDir, { recursive: true });
   writeFileSync(outPath, html);
   process.stdout.write(
     `${JSON.stringify({ ok: true, out: outPath, cases: cases.map((c) => c.id) })}\n`,

@@ -12,8 +12,50 @@ Example:
   node build-studio.mjs --workspace .pro-designer/workspace
 `;
 
-function buildStudioHtml(palette, moodboardDataUri) {
-  const paletteJsonEscaped = JSON.stringify(palette).replaceAll("</", "<\\/");
+function sanitizePaletteForStudio(rawPalette) {
+  if (!rawPalette || typeof rawPalette !== "object" || !rawPalette.roles) {
+    throw new Error("palette.json missing 'roles' object.");
+  }
+  const copy = JSON.parse(JSON.stringify(rawPalette));
+  const sanitizeRoleSet = (setObj, label) => {
+    for (const k of ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"]) {
+      const r = setObj?.[k];
+      if (!r?.oklch) throw new Error(`Missing ${label}.${k}.oklch`);
+      for (const ch of ["l", "c", "h"]) {
+        const val = Number(r.oklch[ch]);
+        if (!Number.isFinite(val)) throw new Error(`Invalid numeric ${label}.${k}.oklch.${ch}`);
+        r.oklch[ch] = val;
+      }
+      if (r.weight !== undefined) {
+        const w = Number(r.weight);
+        if (!Number.isFinite(w)) throw new Error(`Invalid numeric ${label}.${k}.weight`);
+        r.weight = w;
+      }
+      if (r.anchor) {
+        r.anchor = {
+          x: Number.isFinite(Number(r.anchor.x)) ? Number(r.anchor.x) : 0.5,
+          y: Number.isFinite(Number(r.anchor.y)) ? Number(r.anchor.y) : 0.5,
+        };
+      }
+    }
+  };
+  sanitizeRoleSet(copy.roles, "roles");
+  if (copy.alternateRoles) sanitizeRoleSet(copy.alternateRoles, "alternateRoles");
+  if (copy.tonalScales?.curveParams) {
+    const cp = copy.tonalScales.curveParams;
+    cp.chromaPeakL = Number.isFinite(Number(cp.chromaPeakL)) ? Number(cp.chromaPeakL) : 0.6;
+    cp.hueShiftDeg = Number.isFinite(Number(cp.hueShiftDeg)) ? Number(cp.hueShiftDeg) : 4.0;
+  }
+  return copy;
+}
+
+function buildStudioHtml(rawPalette, moodboardDataUri) {
+  const palette = sanitizePaletteForStudio(rawPalette);
+  const paletteJsonEscaped = JSON.stringify(palette)
+    .replaceAll("</", "<\\/")
+    .replaceAll("<!--", "<\\!--")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
   const roleKeys = ["canvas", "surface", "ink", "primaryAccent", "secondaryHighlight"];
 
   return `<!doctype html>
@@ -123,13 +165,33 @@ function oklabToLin(L, a, b) {
     -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
   ];
 }
+function escHtml(s) {
+  return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function inGamut(r, g, b) {
+  const eps = 1e-4;
+  return r >= -eps && r <= 1 + eps && g >= -eps && g <= 1 + eps && b >= -eps && b <= 1 + eps;
+}
 function oklchDerived(oklch) {
-  const rad = (oklch.h * Math.PI) / 180;
-  const raw = oklabToLin(oklch.l, oklch.c * Math.cos(rad), oklch.c * Math.sin(rad));
-  const clipped = raw.some((v) => v < -1e-4 || v > 1 + 1e-4);
-  const clamped = raw.map((v) => Math.max(0, Math.min(1, v)));
+  const l = Math.max(0, Math.min(1, Number(oklch.l) || 0));
+  const c = Math.max(0, Number(oklch.c) || 0);
+  const h = (((Number(oklch.h) || 0) % 360) + 360) % 360;
+  const rad = (h * Math.PI) / 180;
+  const raw = oklabToLin(l, c * Math.cos(rad), c * Math.sin(rad));
+  const clipped = !inGamut(raw[0], raw[1], raw[2]);
+  let mapped = raw;
+  if (clipped) {
+    let lo = 0, hi = c;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) * 0.5;
+      const lin = oklabToLin(l, mid * Math.cos(rad), mid * Math.sin(rad));
+      if (inGamut(lin[0], lin[1], lin[2])) { lo = mid; mapped = lin; }
+      else hi = mid;
+    }
+  }
+  const clamped = mapped.map((v) => Math.max(0, Math.min(1, v)));
   const hex = "#" + clamped.map((v) => Math.round(linToSrgb(v) * 255).toString(16).padStart(2, "0").toUpperCase()).join("");
-  return { srgbHex: hex, srgbClipped: clipped, linearRgb: clamped.map((v) => Math.round(v * 10000) / 10000) };
+  return { oklch: { l: Math.round(l * 1000) / 1000, c: Math.round(c * 10000) / 10000, h: Math.round(h * 10) / 10 }, srgbHex: hex, srgbClipped: clipped, linearRgb: clamped.map((v) => Math.round(v * 10000) / 10000) };
 }
 function wcag(fg, bg) {
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -153,11 +215,29 @@ function apcaLc(textLin, bgLin) {
   }
   return Math.round(lc * 10) / 10;
 }
+function contrastPair(fg, bg) {
+  const wcagRatio = wcag(fg, bg);
+  const lc = apcaLc(fg, bg);
+  return { apcaLc: lc, wcagRatio, passBody: lc >= 60 && wcagRatio >= 4.5, passLarge: lc >= 45 && wcagRatio >= 3.0 };
+}
 
 function recomputeAll() {
   for (const k of ROLE_KEYS) {
     const d = oklchDerived(palette.roles[k].oklch);
     Object.assign(palette.roles[k], d);
+  }
+  if (palette.polarity === "dual" && palette.alternateRoles) {
+    if (palette.alternateRoles.primaryAccent) {
+      palette.alternateRoles.primaryAccent.oklch = { ...palette.roles.primaryAccent.oklch };
+    }
+    if (palette.alternateRoles.secondaryHighlight) {
+      palette.alternateRoles.secondaryHighlight.oklch = { ...palette.roles.secondaryHighlight.oklch };
+    }
+    for (const k of ROLE_KEYS) {
+      if (palette.alternateRoles[k]) {
+        Object.assign(palette.alternateRoles[k], oklchDerived(palette.alternateRoles[k].oklch));
+      }
+    }
   }
   const stops = [["50",0.97],["100",0.93],["200",0.86],["300",0.77],["400",0.68],["500",0.58],["600",0.49],["700",0.40],["800",0.31],["900",0.22],["950",0.15]];
   const cp = palette.tonalScales.curveParams;
@@ -171,18 +251,9 @@ function recomputeAll() {
     palette.tonalScales[name] = out;
   }
   palette.contrastAudit = {
-    inkOnCanvas: {
-      wcagRatio: wcag(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb),
-      apcaLc: apcaLc(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb)
-    },
-    inkOnSurface: {
-      wcagRatio: wcag(palette.roles.ink.linearRgb, palette.roles.surface.linearRgb),
-      apcaLc: apcaLc(palette.roles.ink.linearRgb, palette.roles.surface.linearRgb)
-    },
-    accentOnCanvas: {
-      wcagRatio: wcag(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb),
-      apcaLc: apcaLc(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb)
-    }
+    inkOnCanvas: contrastPair(palette.roles.ink.linearRgb, palette.roles.canvas.linearRgb),
+    inkOnSurface: contrastPair(palette.roles.ink.linearRgb, palette.roles.surface.linearRgb),
+    accentOnCanvas: contrastPair(palette.roles.primaryAccent.linearRgb, palette.roles.canvas.linearRgb)
   };
 }
 
@@ -204,14 +275,14 @@ function render() {
     row.style.borderColor = key === activeRole ? "var(--accent)" : "var(--border)";
     row.innerHTML =
       '<div class="role-head"><div style="display:flex;align-items:center;gap:8px">' +
-      '<div class="swatch" style="background:' + r.srgbHex + '"></div>' +
-      '<div><strong>' + key + '</strong> <span class="badge">' + Math.round(r.weight * 100) + '%</span> ' +
+      '<div class="swatch" style="background:' + escHtml(r.srgbHex) + '"></div>' +
+      '<div><strong>' + escHtml(key) + '</strong> <span class="badge">' + Math.round(Number(r.weight) * 100) + '%</span> ' +
       (r.srgbClipped ? '<span class="badge warn">P3 Clipped</span>' : '<span class="badge">sRGB</span>') +
-      '<div style="font-size:11px;color:var(--muted)">oklch(' + r.oklch.l + ' ' + r.oklch.c + ' ' + r.oklch.h + ') · ' + r.srgbHex + '</div></div></div></div>' +
+      '<div style="font-size:11px;color:var(--muted)">oklch(' + Number(r.oklch.l) + ' ' + Number(r.oklch.c) + ' ' + Number(r.oklch.h) + ') · ' + escHtml(r.srgbHex) + '</div></div></div></div>' +
       '<div class="sliders">' +
-      '<label>L<input data-role="' + key + '" data-ch="l" type="range" min="0.05" max="0.99" step="0.005" value="' + r.oklch.l + '"></label>' +
-      '<label>C<input data-role="' + key + '" data-ch="c" type="range" min="0" max="0.32" step="0.002" value="' + r.oklch.c + '"></label>' +
-      '<label>H<input data-role="' + key + '" data-ch="h" type="range" min="0" max="360" step="1" value="' + r.oklch.h + '"></label>' +
+      '<label>L<input data-role="' + escHtml(key) + '" data-ch="l" type="range" min="0.05" max="0.99" step="0.005" value="' + Number(r.oklch.l) + '"></label>' +
+      '<label>C<input data-role="' + escHtml(key) + '" data-ch="c" type="range" min="0" max="0.32" step="0.002" value="' + Number(r.oklch.c) + '"></label>' +
+      '<label>H<input data-role="' + escHtml(key) + '" data-ch="h" type="range" min="0" max="360" step="1" value="' + Number(r.oklch.h) + '"></label>' +
       '</div>';
     row.addEventListener("click", () => { activeRole = key; render(); });
     list.appendChild(row);
@@ -413,9 +484,19 @@ function main() {
       process.stdout.write(HELP_TEXT);
       process.exit(0);
     } else if (arg === "--workspace") {
-      workspace = args[++i];
+      const val = args[++i];
+      if (!val || val.startsWith("--")) {
+        process.stderr.write("Usage error: --workspace requires a directory value.\n");
+        process.exit(2);
+      }
+      workspace = val;
     } else if (arg === "--out") {
-      out = args[++i];
+      const val = args[++i];
+      if (!val || val.startsWith("--")) {
+        process.stderr.write("Usage error: --out requires a file path.\n");
+        process.exit(2);
+      }
+      out = val;
     } else {
       process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
       process.exit(2);
