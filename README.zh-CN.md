@@ -11,7 +11,7 @@
 
 <p>
   <a href="https://agent-plugins.org"><img src="https://img.shields.io/badge/Agent_Plugins-v1.0.0-162133?style=flat-square" alt="Agent Plugins v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-4A5568?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/version-0.2.0-4A5568?style=flat-square" alt="Version 0.2.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2B6CB0?style=flat-square" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/priority_hosts-Antigravity%20%C2%B7%20ChatGPT%20%C2%B7%20Codex-1E293B?style=flat-square" alt="推荐客户端：Antigravity · ChatGPT · Codex" />
 </p>
@@ -147,7 +147,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 
 **在推荐客户端中安装：**
 
-1. 直接通过插件管理器的仓库地址（`https://github.com/hoshiori-dev/pro-designer`）或发行包归档（`pro-designer-0.1.0.zip`）导入安装。
+1. 直接通过插件管理器的仓库地址（`https://github.com/hoshiori-dev/pro-designer`）或发行包归档（`pro-designer-0.2.0.zip`）导入安装。
 2. 安装完成后，宿主会自动加载全部 6 个 `pds-*` 工作流技能与 4 个 Craft 技能。
 3. 使用自然语言描述设计任务，或直接点名某个 `pds-*` 技能即可开始。
 

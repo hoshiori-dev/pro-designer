@@ -11,7 +11,7 @@
 
 <p>
   <a href="https://agent-plugins.org"><img src="https://img.shields.io/badge/Agent_Plugins-v1.0.0-162133?style=flat-square" alt="Agent Plugins v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-4A5568?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/version-0.2.0-4A5568?style=flat-square" alt="Version 0.2.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2B6CB0?style=flat-square" alt="Apache-2.0 License" /></a>
   <img src="https://img.shields.io/badge/priority_hosts-Antigravity%20%C2%B7%20ChatGPT%20%C2%B7%20Codex-1E293B?style=flat-square" alt="Recommended Hosts: Antigravity, ChatGPT, Codex" />
 </p>
@@ -147,7 +147,7 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 
 **Installing on Recommended Clients:**
 
-1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.1.0.zip`) using your host's plugin manager.
+1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.2.0.zip`) using your host's plugin manager.
 2. Once installed, all 6 `pds-*` workflow skills and 4 craft skills are discovered automatically.
 3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
 
