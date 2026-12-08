@@ -2,6 +2,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 export PAGER := "cat"
 export NO_COLOR := "1"
+export OPENSPEC_TELEMETRY := "0"
 
 default:
     @just --list
@@ -27,6 +28,13 @@ test-one file:
 validate-plugin:
     node scripts/validate-plugin.ts --root .
 
+openspec-validate:
+    pnpm exec openspec validate --all --strict --no-interactive
+
+openspec-update:
+    pnpm exec openspec update .
+    node scripts/mark-internal-skills.ts --root .
+
 check-harness:
     node scripts/check-harness.ts --root .
 
@@ -36,6 +44,6 @@ dist:
 dist-check:
     node scripts/validate-plugin.ts --root . --dist-check
 
-check-fast: format-check lint typecheck validate-plugin
+check-fast: format-check lint typecheck validate-plugin openspec-validate
 
 check: check-fast check-harness test dist-check

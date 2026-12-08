@@ -15,6 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/*.test.ts",
     "validate:plugin": "node scripts/validate-plugin.ts",
+    "validate:openspec": "OPENSPEC_TELEMETRY=0 openspec validate --all --strict --no-interactive",
+    "openspec:update": "OPENSPEC_TELEMETRY=0 openspec update . && node scripts/mark-internal-skills.ts --root .",
     "check:harness": "node scripts/check-harness.ts",
     "dist": "node scripts/build-dist.ts",
     "check-fast": "just check-fast",
@@ -22,6 +24,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.0",
+    "@fission-ai/openspec": "2.3.0",
     "@types/node": "^25.0.0",
     "typescript": "^5.9.0"
   }

@@ -71,6 +71,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node scripts/validate-plugin.ts --root . --dist-check
+      - run: OPENSPEC_TELEMETRY=0 pnpm exec openspec validate --all --strict --no-interactive
 
   secret-scan:
     name: secret-scan

@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { buildDistArchive } from "./build-dist.ts";
 import { createZip } from "./lib/zip.ts";
+import { markInternalSkills } from "./mark-internal-skills.ts";
 import { validateDistArchive, validatePlugin } from "./validate-plugin.ts";
 
 const tempDirs: string[] = [];
@@ -164,5 +165,31 @@ describe("validate-plugin and build-dist", () => {
     const errors: string[] = [];
     validateDistArchive(outZip, errors);
     assert.deepEqual(errors, []);
+  });
+
+  it("idempotently marks .agents/skills/*/SKILL.md with metadata.internal: true", () => {
+    const tmp = makeTempDir("pds-mark-int-");
+    mkdirSync(path.join(tmp, ".agents", "skills", "s1"), { recursive: true });
+    mkdirSync(path.join(tmp, ".agents", "skills", "s2"), { recursive: true });
+    writeFileSync(
+      path.join(tmp, ".agents", "skills", "s1", "SKILL.md"),
+      "---\nname: s1\ndescription: One\nmetadata:\n  author: test\n---\n# S1\n",
+    );
+    writeFileSync(
+      path.join(tmp, ".agents", "skills", "s2", "SKILL.md"),
+      "---\nname: s2\ndescription: Two\n---\n# S2\n",
+    );
+
+    const failCheck = markInternalSkills(tmp, { checkOnly: true });
+    assert.equal(failCheck.ok, false);
+    assert.equal(failCheck.missing.length, 2);
+
+    const stamped = markInternalSkills(tmp);
+    assert.equal(stamped.ok, true);
+    assert.equal(stamped.updated.length, 2);
+
+    const passCheck = markInternalSkills(tmp, { checkOnly: true });
+    assert.equal(passCheck.ok, true);
+    assert.equal(passCheck.missing.length, 0);
   });
 });

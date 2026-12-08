@@ -31,6 +31,8 @@ const REQUIRED_PATHS = [
   "scripts/validate-plugin.ts",
   "scripts/build-dist.ts",
   "scripts/check-harness.ts",
+  "scripts/mark-internal-skills.ts",
+  "openspec/config.yaml",
 ];
 
 export interface HarnessReport {

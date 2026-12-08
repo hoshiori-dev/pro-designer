@@ -9,11 +9,12 @@ Read this when starting a behaviour-changing task, writing or approving an OpenS
 
 ## Proposal, Approval & Archive Lifecycle
 
-1. **Propose before editing shipped components:** draft an OpenSpec proposal/delta (`openspec`) before modifying behavior under `skills/` or `mcp/`.
+1. **Propose before editing shipped components:** draft an OpenSpec proposal/delta (`/openspec-propose` or `openspec` CLI) before modifying behavior under `skills/` or `mcp/`.
 2. **Human approval in conversation:** pause for explicit human approval of the spec delta before coding shipped component changes.
-3. **Implement & verify:** run scoped tests (`just test-one <file>`) during iteration and `just check` before completion.
+3. **Implement & verify:** run scoped tests (`just test-one <file>`) during iteration and `just check` (including `just openspec-validate`) before completion.
 4. **Archive before merge:** fold completed OpenSpec deltas into living specs under `openspec/specs/` before merging the PR.
-5. **Handoff notes:** store session handoff scratch notes in `.agents/handoff/` (gitignored).
+5. **Updating OpenSpec skills:** run `just openspec-update` so `.agents/skills/openspec*/SKILL.md` keep `metadata.internal: "true"`.
+6. **Handoff notes:** store session handoff scratch notes in `.agents/handoff/` (gitignored).
 
 ## Plugin Done Criteria
 

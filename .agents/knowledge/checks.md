@@ -11,6 +11,7 @@ Read this when changing a check, hook, or CI workflow, or when a gate fails.
 | Typecheck          | `pnpm exec tsc --noEmit`                                | No (in `check-fast`)         | `typecheck`       | Verify strict TypeScript across `scripts/**/*.ts`                                         |
 | Unit & CLI Tests   | `node --test scripts/*.test.ts`                         | No (in `check`)              | `test`            | Verify script CLI contracts, MCP smoke, and zip builder                                   |
 | Plugin & Dist Gate | `node scripts/validate-plugin.ts --root . --dist-check` | No (in `check-fast`/`check`) | `plugin-validate` | Enforce v1.0.0 manifest, isolation, budgets, OpenSpec pairing, SemVer, and dist allowlist |
+| OpenSpec Strict | `just openspec-validate` | No (in `check-fast`/`check`) | `plugin-validate` | Validate all `openspec/specs/` and active changes strictly |
 
 - **Hook budget:** `<= 10s` on staged files; `tsc`, full test suites, and archive builds stay out of the pre-commit hook and run via `just check` and CI.
 - **Required GitHub status check:** `checks / gate` (summary job `gate` inside `.github/workflows/checks.yml`).
