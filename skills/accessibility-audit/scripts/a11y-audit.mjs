@@ -201,11 +201,15 @@ function wcagRatio(lin1, lin2) {
 }
 
 function apcaLc(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linToSrgb(lin[0]);
+    const g = linToSrgb(lin[1]);
+    const b = linToSrgb(lin[2]);
+    return 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  };
   const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yt = soft(txtY);
-  const yb = soft(bgY);
+  const yt = soft(toY(textLin));
+  const yb = soft(toY(bgLin));
   if (Math.abs(yb - yt) < 0.0005) return 0;
   if (yb > yt) {
     const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
@@ -287,6 +291,24 @@ function auditRoleGroup(roles, groupPrefix = "") {
   return { contrastResults, cvdConfusions };
 }
 
+function isValidLinearRgb(val) {
+  return (
+    Array.isArray(val) &&
+    val.length === 3 &&
+    val.every((c) => typeof c === "number" && Number.isFinite(c))
+  );
+}
+
+function validateRequiredRoles(roles, groupLabel) {
+  const missing = [];
+  for (const req of ["canvas", "surface", "ink"]) {
+    if (!isValidLinearRgb(roles?.[req]?.linearRgb)) {
+      missing.push(`${groupLabel}.${req}.linearRgb`);
+    }
+  }
+  return missing;
+}
+
 function runPaletteAudit(flags) {
   const palettePath = flags.palette;
   const medium = flags.medium ?? "web";
@@ -305,7 +327,27 @@ function runPaletteAudit(flags) {
   }
 
   const palette = JSON.parse(readFileSync(resolved, "utf8"));
-  const primary = auditRoleGroup(palette.roles ?? {});
+  const missingRoles = validateRequiredRoles(palette.roles, "roles");
+  if (palette.polarity === "dual") {
+    missingRoles.push(...validateRequiredRoles(palette.alternateRoles, "alternateRoles"));
+  }
+  if (missingRoles.length > 0) {
+    const errMsg = `Palette missing required linearRgb role definitions: ${missingRoles.join(", ")}.`;
+    process.stderr.write(`${errMsg}\n`);
+    process.stdout.write(
+      `${JSON.stringify({
+        ok: false,
+        medium,
+        error: errMsg,
+        contrastResults: [],
+        cvdConfusionCount: 0,
+        cvdConfusions: [],
+      })}\n`,
+    );
+    process.exit(1);
+  }
+
+  const primary = auditRoleGroup(palette.roles);
   const contrastResults = [...primary.contrastResults];
   const cvdConfusions = [...primary.cvdConfusions];
   if (palette.alternateRoles && typeof palette.alternateRoles === "object") {
@@ -457,6 +499,84 @@ function isDisallowedNonLoopbackIp(rawIp) {
   return true;
 }
 
+function isLoopbackIpOrHost(host) {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h === "::1") return true;
+  const unmapped = h.startsWith("::ffff:") && net.isIPv4(h.slice(7)) ? h.slice(7) : h;
+  return net.isIPv4(unmapped) && unmapped.startsWith("127.");
+}
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    return isLoopbackIpOrHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function validateBrowserRequestUrl(
+  rawUrl,
+  { allowLoopback = false, allowFile = false } = {},
+) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (u.protocol === "data:" || u.protocol === "blob:" || rawUrl === "about:blank") {
+    return rawUrl;
+  }
+  if (u.protocol === "file:") {
+    if (!allowFile) {
+      throw new Error(`Refusing file:// request from remote origin: ${rawUrl}`);
+    }
+    const targetPath = fileURLToPath(u);
+    const lst = lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file URL target: ${rawUrl}`);
+    }
+    const realTarget = realpathSync(targetPath);
+    const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    const ok = allowedRoots.some(
+      (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
+    );
+    if (!ok) {
+      throw new Error(`Refusing file:// URL outside workspace or temp dir: ${rawUrl}`);
+    }
+    return rawUrl;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`Refusing unsupported URL protocol '${u.protocol}'.`);
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error(`Refusing metadata host '${host}'.`);
+  }
+  if (!allowLoopback && isLoopbackIpOrHost(host)) {
+    throw new Error(`Refusing unauthorized loopback host '${host}'.`);
+  }
+  if (net.isIP(host)) {
+    if (isDisallowedNonLoopbackIp(host)) {
+      throw new Error(`Refusing private or link-local IP '${host}'.`);
+    }
+  } else if (host !== "localhost") {
+    const recs = await dns.lookup(host, { all: true });
+    if (
+      !recs.length ||
+      recs.some(
+        (r) =>
+          isDisallowedNonLoopbackIp(r.address) || (!allowLoopback && isLoopbackIpOrHost(r.address)),
+      )
+    ) {
+      throw new Error(`Refusing host '${host}' resolving to disallowed or unauthorized IP.`);
+    }
+  }
+  return rawUrl;
+}
+
 async function validateAuditUrl(rawUrl) {
   let u;
   try {
@@ -528,8 +648,47 @@ async function runDomAudit(flags) {
 
   const browser = await playwright.chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(url, { waitUntil: "networkidle" });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const allowLoopback = isLoopbackUrl(url);
+    const allowFile = url.startsWith("file:");
+    let blockedNavError = null;
+    await context.route("**/*", async (route) => {
+      const reqUrl = route.request().url();
+      try {
+        await validateBrowserRequestUrl(reqUrl, { allowLoopback, allowFile });
+        if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
+          await route.continue();
+          return;
+        }
+        let curUrl = reqUrl;
+        let resp = await route.fetch({ maxRedirects: 0, timeout: 15000 });
+        for (let hops = 0; hops < 5 && resp.status() >= 300 && resp.status() < 400; hops++) {
+          const loc = resp.headers().location;
+          if (!loc) break;
+          const nextUrl = new URL(loc, curUrl).toString();
+          await validateBrowserRequestUrl(nextUrl, { allowLoopback, allowFile: false });
+          curUrl = nextUrl;
+          resp = await route.fetch({ url: curUrl, maxRedirects: 0, timeout: 15000 });
+        }
+        if (resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+          throw new Error(`Too many HTTP redirects (>5) blocked from ${reqUrl}.`);
+        }
+        await route.fulfill({ response: resp });
+      } catch (err) {
+        if (route.request().isNavigationRequest() && !blockedNavError) {
+          blockedNavError = err instanceof Error ? err : new Error(String(err));
+        }
+        await route.abort("blockedbyclient").catch(() => {});
+      }
+    });
+    const page = await context.newPage();
+    try {
+      await page.goto(url, { waitUntil: "networkidle" });
+    } catch (err) {
+      if (blockedNavError) throw blockedNavError;
+      throw err;
+    }
+    if (blockedNavError) throw blockedNavError;
     const findings = await page.evaluate((med) => {
       const issues = [];
       if (med === "web") {

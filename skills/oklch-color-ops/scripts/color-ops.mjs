@@ -148,11 +148,15 @@ function wcagRatio(lin1, lin2) {
 }
 
 function apcaLc(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linToSrgb(lin[0]);
+    const g = linToSrgb(lin[1]);
+    const b = linToSrgb(lin[2]);
+    return 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  };
   const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yt = soft(txtY);
-  const yb = soft(bgY);
+  const yt = soft(toY(textLin));
+  const yb = soft(toY(bgLin));
   if (Math.abs(yb - yt) < 0.0005) return 0;
   if (yb > yt) {
     const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
