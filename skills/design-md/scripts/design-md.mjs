@@ -649,13 +649,93 @@ function lintDesignDocument(filePath, markdown) {
     return target;
   };
 
-  for (const tok of flatTokens) {
-    if (typeof tok.value === "string") resolveRefValue(tok.value, false, tok.path);
-    else if (tok.value && typeof tok.value === "object") {
-      for (const [subK, subV] of Object.entries(tok.value)) {
-        if (typeof subV === "string") resolveRefValue(subV, false, `${tok.path}.${subK}`);
+  const DIMENSION_VAL_RE =
+    /^(?:0|[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vh|vw|svh|dvh|lvh|ch|ex|vmin|vmax|pt|mm|cm|in)|full|none|auto|(?:calc|clamp|min|max)\(.+\))$/i;
+  const COLOR_KEYWORDS = new Set(["transparent", "currentcolor", "inherit"]);
+  const HSL_RE =
+    /^hsla?\(\s*[-+]?[0-9.]+(?:deg|rad|grad|turn)?[\s,]+[0-9.]+%[\s,]+[0-9.]+%(?:\s*[,/]\s*[0-9.]+%?)?\s*\)$/i;
+
+  const validateLeafValue = (tokPath, resolvedVal) => {
+    if (resolvedVal === null || resolvedVal === undefined) return;
+    if (tokPath.startsWith("colors.")) {
+      const s = typeof resolvedVal === "string" ? resolvedVal.trim() : "";
+      const isHex8Or4 = /^#[0-9a-f]{4}$|^#[0-9a-f]{8}$/i.test(s);
+      if (
+        !s ||
+        (!COLOR_KEYWORDS.has(s.toLowerCase()) &&
+          !parseColorToLinear(s) &&
+          !isHex8Or4 &&
+          !HSL_RE.test(s))
+      ) {
+        add(
+          "error",
+          "invalid-color-value",
+          tokPath,
+          `Invalid color token value '${String(resolvedVal)}' at '${tokPath}'.`,
+        );
+      }
+    } else if (tokPath.startsWith("spacing.") || tokPath.startsWith("rounded.")) {
+      const s = String(resolvedVal).trim();
+      if (!DIMENSION_VAL_RE.test(s)) {
+        add(
+          "error",
+          "invalid-dimension-value",
+          tokPath,
+          `Invalid dimension token value '${s}' at '${tokPath}' (expected px/rem/em/%/clamp/0/none).`,
+        );
+      }
+    } else if (tokPath.startsWith("typography.")) {
+      const leafProp = tokPath.split(".").pop();
+      const s = String(resolvedVal).trim();
+      if (leafProp === "fontSize" || leafProp === "letterSpacing") {
+        if (!DIMENSION_VAL_RE.test(s)) {
+          add(
+            "error",
+            "invalid-typography-value",
+            tokPath,
+            `Invalid ${leafProp} value '${s}' at '${tokPath}'.`,
+          );
+        }
+      } else if (leafProp === "fontWeight") {
+        const num = Number(s);
+        const validNamed = /^(?:normal|bold|lighter|bolder)$/i.test(s);
+        const validNum =
+          Number.isFinite(num) && num >= 1 && num <= 1000 && /^\d+(?:\.\d+)?$/.test(s);
+        if (!validNamed && !validNum) {
+          add(
+            "error",
+            "invalid-typography-value",
+            tokPath,
+            `Invalid fontWeight value '${s}' at '${tokPath}' (expected 1..1000 or CSS weight keyword).`,
+          );
+        }
+      } else if (leafProp === "lineHeight") {
+        const isUnitless = /^\d+(?:\.\d+)?$/.test(s) && Number(s) > 0;
+        const isUnitOrKeyword = s.toLowerCase() === "normal" || DIMENSION_VAL_RE.test(s);
+        if (!isUnitless && !isUnitOrKeyword) {
+          add(
+            "error",
+            "invalid-typography-value",
+            tokPath,
+            `Invalid lineHeight value '${s}' at '${tokPath}'.`,
+          );
+        }
       }
     }
+  };
+
+  for (const tok of flatTokens) {
+    if (tok.value && typeof tok.value === "object") {
+      for (const [subK, subV] of Object.entries(tok.value)) {
+        const subResolved =
+          typeof subV === "string" ? resolveRefValue(subV, false, `${tok.path}.${subK}`) : subV;
+        validateLeafValue(`${tok.path}.${subK}`, subResolved);
+      }
+      continue;
+    }
+    const resolvedVal =
+      typeof tok.value === "string" ? resolveRefValue(tok.value, false, tok.path) : tok.value;
+    validateLeafValue(tok.path, resolvedVal);
   }
 
   // Validate components & WCAG contrast
@@ -1202,13 +1282,29 @@ function main() {
       process.exit(1);
     }
     const res = lintDesignDocument(target, readFileSync(target, "utf8"));
-    const payload = {
+    let shownFindings = res.findings.slice(0, 40);
+    let truncated = res.findings.length > shownFindings.length;
+    let payload = {
       ok: res.ok,
       file: target,
       summary: res.summary,
-      findings: res.findings.slice(0, 40),
+      truncated,
+      findings: shownFindings,
     };
-    process.stdout.write(`${JSON.stringify(payload)}\n`);
+    let outJson = JSON.stringify(payload);
+    while (outJson.length > 9800 && shownFindings.length > 0) {
+      shownFindings = shownFindings.slice(0, -1);
+      truncated = true;
+      payload = {
+        ok: res.ok,
+        file: target,
+        summary: res.summary,
+        truncated,
+        findings: shownFindings,
+      };
+      outJson = JSON.stringify(payload);
+    }
+    process.stdout.write(`${outJson}\n`);
     if (!res.ok) {
       for (const f of res.findings.filter((x) => x.severity === "error")) {
         process.stderr.write(`lint FAIL [${f.rule}] ${f.path}: ${f.message}\n`);
