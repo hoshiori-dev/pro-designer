@@ -5,7 +5,7 @@ repos:
         name: Biome format & lint
         entry: pnpm exec biome check --no-errors-on-unmatched
         language: system
-        types_or: [javascript, jsx, ts, tsx, json, markdown]
+        types_or: [javascript, jsx, ts, tsx, json]
         pass_filenames: true
       - id: betterleaks
         name: Betterleaks secret scan

@@ -13,7 +13,8 @@
       "!.pro-designer",
       "!pnpm-lock.yaml",
       "!README.md",
-      "!LICENSE"
+      "!LICENSE",
+      "!**/*.md"
     ]
   },
   "formatter": {
