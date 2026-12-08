@@ -13,7 +13,7 @@ export async function runOpenRouterMcpSmokeTest() {
   const mcpConfig = JSON.parse(readFileSync(path.join(repoRoot, "mcp.json"), "utf8"));
   const serverCfg = mcpConfig.mcpServers["openrouter-image"];
   assert.ok(serverCfg, "mcp.json must declare openrouter-image");
-  assert.equal(serverCfg.transport, "stdio");
+  assert.equal(serverCfg.type, "stdio");
 
   const tempDataDir = mkdtempSync(path.join(os.tmpdir(), "pds-mcp-data-"));
   const pluginRootVar = ["$", "{PLUGIN_ROOT}"].join("");

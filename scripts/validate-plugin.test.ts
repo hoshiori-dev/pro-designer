@@ -35,13 +35,19 @@ describe("validate-plugin and build-dist", () => {
     const pluginRootVar = ["$", "{PLUGIN_ROOT}"].join("");
     writeFileSync(
       path.join(tmp, "plugin.json"),
-      JSON.stringify({ name: "demo", version: "0.1.0", description: "Demo plugin" }),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        name: "demo",
+        version: "0.1.0",
+        description: "Demo plugin",
+      }),
     );
     writeFileSync(
       path.join(tmp, "mcp.json"),
       JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
         mcpServers: {
-          bad: { transport: "stdio", command: `${pluginRootVar}/bin/run` },
+          bad: { type: "stdio", command: `${pluginRootVar}/bin/run` },
         },
       }),
     );
@@ -51,11 +57,44 @@ describe("validate-plugin and build-dist", () => {
     assert.ok(report.errors.some((e) => e.includes(`command must not contain ${pluginRootVar}`)));
   });
 
+  it("rejects missing $schema, disallowed top-level icon in plugin.json, and legacy transport key in mcp.json", () => {
+    const tmp = makeTempDir("pds-schema-bad-");
+    writeFileSync(
+      path.join(tmp, "plugin.json"),
+      JSON.stringify({
+        name: "demo",
+        version: "0.1.0",
+        description: "Demo plugin",
+        icon: "./assets/icon.png",
+      }),
+    );
+    writeFileSync(
+      path.join(tmp, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          bad: { transport: "stdio", command: "node" },
+        },
+      }),
+    );
+
+    const report = validatePlugin(tmp);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.includes("plugin.json#$schema")));
+    assert.ok(report.errors.some((e) => e.includes("disallowed top-level key 'icon'")));
+    assert.ok(report.errors.some((e) => e.includes("mcp.json#$schema")));
+    assert.ok(report.errors.some((e) => e.includes("mcp.json#mcpServers.bad.type")));
+  });
+
   it("rejects internal skills lacking metadata.internal and name collisions", () => {
     const tmp = makeTempDir("pds-internal-bad-");
     writeFileSync(
       path.join(tmp, "plugin.json"),
-      JSON.stringify({ name: "demo", version: "0.1.0", description: "Demo plugin" }),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        name: "demo",
+        version: "0.1.0",
+        description: "Demo plugin",
+      }),
     );
     mkdirSync(path.join(tmp, "skills", "alpha"), { recursive: true });
     writeFileSync(

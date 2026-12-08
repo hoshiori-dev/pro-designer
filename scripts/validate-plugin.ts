@@ -77,6 +77,24 @@ function compareSemver(a: string, b: string): number {
   return aPat - bPat;
 }
 
+const PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const MCP_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
+const ALLOWED_PLUGIN_KEYS = new Set([
+  "$schema",
+  "name",
+  "version",
+  "description",
+  "author",
+  "homepage",
+  "repository",
+  "license",
+  "keywords",
+  "extensions",
+]);
+const ALLOWED_MCP_ROOT_KEYS = new Set(["$schema", "mcpServers"]);
+const ALLOWED_STDIO_KEYS = new Set(["type", "command", "args", "env", "cwd"]);
+const ALLOWED_HTTP_KEYS = new Set(["type", "url", "headers"]);
+
 export function validatePlugin(
   rootDir: string,
   options: { distCheck?: boolean; distPath?: string } = {},
@@ -97,6 +115,16 @@ export function validatePlugin(
   } else {
     try {
       const manifest = JSON.parse(readFileSync(pluginJsonPath, "utf8")) as Record<string, unknown>;
+      if (manifest.$schema !== PLUGIN_SCHEMA_URL) {
+        errors.push(`plugin.json#$schema must equal '${PLUGIN_SCHEMA_URL}'.`);
+      }
+      for (const key of Object.keys(manifest)) {
+        if (!ALLOWED_PLUGIN_KEYS.has(key)) {
+          errors.push(
+            `plugin.json contains disallowed top-level key '${key}' under v1.0.0 schema.`,
+          );
+        }
+      }
       if (typeof manifest.name !== "string" || !SKILL_NAME_RE.test(manifest.name)) {
         errors.push(
           "plugin.json#name must be lowercase alphanumeric/hyphen string (e.g. 'pro-designer').",
@@ -111,23 +139,6 @@ export function validatePlugin(
       if (typeof manifest.description !== "string" || manifest.description.trim().length === 0) {
         errors.push("plugin.json#description must be a non-empty string.");
       }
-      if (typeof manifest.icon === "string") {
-        const iconPath = path.resolve(root, manifest.icon);
-        if (!iconPath.startsWith(root + path.sep) || !existsSync(iconPath)) {
-          errors.push(`plugin.json#icon target missing or outside root: ${manifest.icon}`);
-        } else if (iconPath.endsWith(".png")) {
-          const buf = readFileSync(iconPath);
-          if (
-            buf.length < 8 ||
-            buf[0] !== 0x89 ||
-            buf[1] !== 0x50 ||
-            buf[2] !== 0x4e ||
-            buf[3] !== 0x47
-          ) {
-            errors.push(`plugin.json#icon is not a valid PNG file: ${manifest.icon}`);
-          }
-        }
-      }
     } catch (err) {
       errors.push(
         `plugin.json is invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -135,17 +146,41 @@ export function validatePlugin(
     }
   }
 
+  // Optional v1.1.0 fixed-path icon validation
+  const fixedIconPath = path.join(root, "assets", "icon.png");
+  if (existsSync(fixedIconPath)) {
+    const buf = readFileSync(fixedIconPath);
+    if (
+      buf.length < 8 ||
+      buf[0] !== 0x89 ||
+      buf[1] !== 0x50 ||
+      buf[2] !== 0x4e ||
+      buf[3] !== 0x47
+    ) {
+      errors.push("assets/icon.png is not a valid PNG file.");
+    }
+  }
+
   // 2. mcp.json
   const mcpJsonPath = path.join(root, "mcp.json");
   if (existsSync(mcpJsonPath)) {
     try {
-      const mcp = JSON.parse(readFileSync(mcpJsonPath, "utf8")) as {
-        mcpServers?: Record<string, Record<string, unknown>>;
-      };
-      if (!mcp.mcpServers || typeof mcp.mcpServers !== "object" || Array.isArray(mcp.mcpServers)) {
+      const mcp = JSON.parse(readFileSync(mcpJsonPath, "utf8")) as Record<string, unknown>;
+      if (mcp.$schema !== MCP_SCHEMA_URL) {
+        errors.push(`mcp.json#$schema must equal '${MCP_SCHEMA_URL}'.`);
+      }
+      for (const key of Object.keys(mcp)) {
+        if (!ALLOWED_MCP_ROOT_KEYS.has(key)) {
+          errors.push(`mcp.json contains disallowed top-level key '${key}' under v1.0.0 schema.`);
+        }
+      }
+      const servers = mcp.mcpServers;
+      if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
         errors.push("mcp.json must contain an object at 'mcpServers'.");
       } else {
-        for (const [serverName, cfg] of Object.entries(mcp.mcpServers)) {
+        for (const [serverName, cfg] of Object.entries(
+          servers as Record<string, Record<string, unknown>>,
+        )) {
           mcpServerNames.push(serverName);
           validateMcpServer(serverName, cfg, errors);
         }
@@ -352,13 +387,22 @@ export function validatePlugin(
 }
 
 function validateMcpServer(name: string, cfg: Record<string, unknown>, errors: string[]): void {
-  const transport = typeof cfg.transport === "string" ? cfg.transport : "stdio";
-  if (!["stdio", "streamable-http", "sse"].includes(transport)) {
+  const serverType = cfg.type;
+  if (typeof serverType !== "string" || !["stdio", "streamable-http", "sse"].includes(serverType)) {
     errors.push(
-      `mcp.json#mcpServers.${name}.transport '${transport}' must be stdio, streamable-http, or sse.`,
+      `mcp.json#mcpServers.${name}.type must be 'stdio', 'streamable-http', or 'sse' (found ${String(serverType)}).`,
     );
+    return;
   }
-  if (transport === "stdio") {
+  const allowedKeys = serverType === "stdio" ? ALLOWED_STDIO_KEYS : ALLOWED_HTTP_KEYS;
+  for (const key of Object.keys(cfg)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(
+        `mcp.json#mcpServers.${name} contains disallowed key '${key}' for type '${serverType}'.`,
+      );
+    }
+  }
+  if (serverType === "stdio") {
     const pluginRootVar = `\${PLUGIN_ROOT}`;
     const pluginDataVar = `\${PLUGIN_DATA}`;
     if (typeof cfg.command !== "string" || cfg.command.trim().length === 0) {
@@ -368,8 +412,17 @@ function validateMcpServer(name: string, cfg: Record<string, unknown>, errors: s
         `mcp.json#mcpServers.${name}.command must not contain ${pluginRootVar} or ${pluginDataVar}; keep command bare (e.g. 'node') and put ${pluginRootVar} in args.`,
       );
     }
+    if (cfg.env && typeof cfg.env === "object" && !Array.isArray(cfg.env)) {
+      for (const envKey of Object.keys(cfg.env as Record<string, unknown>)) {
+        if (envKey === "PLUGIN_ROOT" || envKey === "PLUGIN_DATA") {
+          errors.push(
+            `mcp.json#mcpServers.${name}.env must not redefine reserved variable '${envKey}'.`,
+          );
+        }
+      }
+    }
   } else if (typeof cfg.url !== "string" || cfg.url.trim().length === 0) {
-    errors.push(`mcp.json#mcpServers.${name}.url is required for ${transport} servers.`);
+    errors.push(`mcp.json#mcpServers.${name}.url is required for ${serverType} servers.`);
   }
 }
 
