@@ -103,11 +103,15 @@ function wcagRatio(lin1, lin2) {
 }
 
 function apcaLc(textLin, bgLin) {
-  const txtY = 0.2126729 * textLin[0] + 0.7151522 * textLin[1] + 0.072175 * textLin[2];
-  const bgY = 0.2126729 * bgLin[0] + 0.7151522 * bgLin[1] + 0.072175 * bgLin[2];
+  const toY = (lin) => {
+    const r = linToSrgb(lin[0]);
+    const g = linToSrgb(lin[1]);
+    const b = linToSrgb(lin[2]);
+    return 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  };
   const soft = (y) => (y >= 0.022 ? y : y + (0.022 - y) ** Math.SQRT2);
-  const yt = soft(txtY);
-  const yb = soft(bgY);
+  const yt = soft(toY(textLin));
+  const yb = soft(toY(bgLin));
   if (Math.abs(yb - yt) < 0.0005) return 0;
   if (yb > yt) {
     const s = (yb ** 0.56 - yt ** 0.57) * 1.14;
@@ -234,6 +238,84 @@ function isDisallowedNonLoopbackIp(rawIp) {
   return true;
 }
 
+function isLoopbackIpOrHost(host) {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h === "::1") return true;
+  const unmapped = h.startsWith("::ffff:") && net.isIPv4(h.slice(7)) ? h.slice(7) : h;
+  return net.isIPv4(unmapped) && unmapped.startsWith("127.");
+}
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    return isLoopbackIpOrHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function validateBrowserRequestUrl(
+  rawUrl,
+  { allowLoopback = false, allowFile = false } = {},
+) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  if (u.protocol === "data:" || u.protocol === "blob:" || rawUrl === "about:blank") {
+    return rawUrl;
+  }
+  if (u.protocol === "file:") {
+    if (!allowFile) {
+      throw new Error(`Refusing file:// request from remote origin: ${rawUrl}`);
+    }
+    const targetPath = fileURLToPath(u);
+    const lst = lstatSync(targetPath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new Error(`Refusing symlink or non-file URL target: ${rawUrl}`);
+    }
+    const realTarget = realpathSync(targetPath);
+    const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    const ok = allowedRoots.some(
+      (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
+    );
+    if (!ok) {
+      throw new Error(`Refusing file:// URL outside workspace or temp dir: ${rawUrl}`);
+    }
+    return rawUrl;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error(`Refusing unsupported URL protocol '${u.protocol}'.`);
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "metadata.google.internal" || host === "metadata.goog") {
+    throw new Error(`Refusing metadata host '${host}'.`);
+  }
+  if (!allowLoopback && isLoopbackIpOrHost(host)) {
+    throw new Error(`Refusing unauthorized loopback host '${host}'.`);
+  }
+  if (net.isIP(host)) {
+    if (isDisallowedNonLoopbackIp(host)) {
+      throw new Error(`Refusing private or link-local IP '${host}'.`);
+    }
+  } else if (host !== "localhost") {
+    const recs = await dns.lookup(host, { all: true });
+    if (
+      !recs.length ||
+      recs.some(
+        (r) =>
+          isDisallowedNonLoopbackIp(r.address) || (!allowLoopback && isLoopbackIpOrHost(r.address)),
+      )
+    ) {
+      throw new Error(`Refusing host '${host}' resolving to disallowed or unauthorized IP.`);
+    }
+  }
+  return rawUrl;
+}
+
 async function validateWebUrl(rawUrl) {
   let u;
   try {
@@ -304,6 +386,7 @@ function decodePngPixels(filePath) {
   let bitDepth = 0;
   let colorType = 0;
   let palette = null;
+  let trns = null;
   const idatChunks = [];
   while (offset + 8 <= buffer.length) {
     const length = buffer.readUInt32BE(offset);
@@ -322,6 +405,7 @@ function decodePngPixels(filePath) {
       colorType = data[9] ?? 0;
       if ((data[12] ?? 0) !== 0) throw new Error("Interlaced PNGs are not supported.");
     } else if (type === "PLTE") palette = data;
+    else if (type === "tRNS") trns = data;
     else if (type === "IDAT") idatChunks.push(data);
     else if (type === "IEND") break;
   }
@@ -366,28 +450,40 @@ function decodePngPixels(filePath) {
       const outOff = (y * width + x) * 4;
       const srcOff = x * bpp;
       if (colorType === 0) {
-        pixels[outOff] = currRow[srcOff];
-        pixels[outOff + 1] = currRow[srcOff];
-        pixels[outOff + 2] = currRow[srcOff];
-        pixels[outOff + 3] = 255;
+        const g = currRow[srcOff];
+        pixels[outOff] = g;
+        pixels[outOff + 1] = g;
+        pixels[outOff + 2] = g;
+        const isTransparentKey = trns && trns.length >= 2 && g === (trns.readUInt16BE(0) & 0xff);
+        pixels[outOff + 3] = isTransparentKey ? 0 : 255;
       } else if (colorType === 4) {
         pixels[outOff] = currRow[srcOff];
         pixels[outOff + 1] = currRow[srcOff];
         pixels[outOff + 2] = currRow[srcOff];
         pixels[outOff + 3] = currRow[srcOff + 1];
       } else if (colorType === 3 && palette) {
-        const idx = currRow[srcOff] * 3;
+        const pIdx = currRow[srcOff];
+        const idx = pIdx * 3;
         if (idx + 2 < palette.length) {
           pixels[outOff] = palette[idx];
           pixels[outOff + 1] = palette[idx + 1];
           pixels[outOff + 2] = palette[idx + 2];
         }
-        pixels[outOff + 3] = 255;
+        pixels[outOff + 3] = trns && pIdx < trns.length ? trns[pIdx] : 255;
       } else if (colorType === 2) {
-        pixels[outOff] = currRow[srcOff];
-        pixels[outOff + 1] = currRow[srcOff + 1];
-        pixels[outOff + 2] = currRow[srcOff + 2];
-        pixels[outOff + 3] = 255;
+        const r = currRow[srcOff];
+        const g = currRow[srcOff + 1];
+        const b = currRow[srcOff + 2];
+        pixels[outOff] = r;
+        pixels[outOff + 1] = g;
+        pixels[outOff + 2] = b;
+        const isTransparentKey =
+          trns &&
+          trns.length >= 6 &&
+          r === (trns.readUInt16BE(0) & 0xff) &&
+          g === (trns.readUInt16BE(2) & 0xff) &&
+          b === (trns.readUInt16BE(4) & 0xff);
+        pixels[outOff + 3] = isTransparentKey ? 0 : 255;
       } else {
         pixels[outOff] = currRow[srcOff];
         pixels[outOff + 1] = currRow[srcOff + 1];
@@ -630,8 +726,45 @@ async function analyzeWebPage(rawUrl) {
   }
   const browser = await playwright.chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const allowLoopback = isLoopbackUrl(url);
+    const allowFile = url.startsWith("file:");
+    let blockedNavError = null;
+    await context.route("**/*", async (route) => {
+      const reqUrl = route.request().url();
+      try {
+        await validateBrowserRequestUrl(reqUrl, { allowLoopback, allowFile });
+        if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
+          await route.continue();
+          return;
+        }
+        let curUrl = reqUrl;
+        let resp = await route.fetch({ maxRedirects: 0, timeout: 15000 });
+        for (let hops = 0; hops < 5 && resp.status() >= 300 && resp.status() < 400; hops++) {
+          const loc = resp.headers().location;
+          if (!loc) break;
+          const nextUrl = new URL(loc, curUrl).toString();
+          await validateBrowserRequestUrl(nextUrl, { allowLoopback, allowFile: false });
+          curUrl = nextUrl;
+          resp = await route.fetch({ url: curUrl, maxRedirects: 0, timeout: 15000 });
+        }
+        if (resp.status() >= 300 && resp.status() < 400 && resp.headers().location) {
+          throw new Error(`Too many HTTP redirects (>5) blocked from ${reqUrl}.`);
+        }
+        await route.fulfill({ response: resp });
+      } catch (err) {
+        if (route.request().isNavigationRequest() && !blockedNavError) {
+          blockedNavError = err instanceof Error ? err : new Error(String(err));
+        }
+        await route.abort("blockedbyclient").catch(() => {});
+      }
+    });
+
+    const page = await context.newPage();
     await page.goto(url, { waitUntil: "networkidle", timeout: 25000 }).catch(() => {});
+    if (blockedNavError) {
+      throw blockedNavError;
+    }
 
     const antiBot = await page.evaluate(() => {
       const title = document.title || "";
@@ -652,13 +785,30 @@ async function analyzeWebPage(rawUrl) {
     }
 
     const domData = await page.evaluate(() => {
-      const parseCssRgb = (str) => {
-        const m = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,/\s]+([0-9.]+))?/.exec(
-          str || "",
-        );
-        if (!m) return null;
-        const alpha = m[4] === undefined ? 1 : Number(m[4]);
-        return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+      const probeCanvas = document.createElement("canvas");
+      probeCanvas.width = 1;
+      probeCanvas.height = 1;
+      const probeCtx = probeCanvas.getContext("2d", { willReadFrequently: true });
+      const parseCssColor = (str) => {
+        if (!str || str === "transparent") return null;
+        const m =
+          /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,/\s]+([0-9.]+%?))?\s*\)$/i.exec(
+            str,
+          );
+        if (m) {
+          let alpha = 1;
+          if (m[4] !== undefined) {
+            alpha = m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
+          }
+          return alpha < 0.05 ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+        }
+        if (!probeCtx) return null;
+        probeCtx.clearRect(0, 0, 1, 1);
+        probeCtx.fillStyle = "rgba(0,0,0,0)";
+        probeCtx.fillStyle = str;
+        probeCtx.fillRect(0, 0, 1, 1);
+        const px = probeCtx.getImageData(0, 0, 1, 1).data;
+        return px[3] < 13 ? null : [px[0], px[1], px[2]];
       };
       const bgSamples = [];
       const fgSamples = [];
@@ -675,8 +825,8 @@ async function analyzeWebPage(rawUrl) {
       let borderCount = 0;
 
       const hasRootBg =
-        Boolean(parseCssRgb(getComputedStyle(document.documentElement).backgroundColor)) ||
-        Boolean(document.body && parseCssRgb(getComputedStyle(document.body).backgroundColor));
+        Boolean(parseCssColor(getComputedStyle(document.documentElement).backgroundColor)) ||
+        Boolean(document.body && parseCssColor(getComputedStyle(document.body).backgroundColor));
       if (!hasRootBg) {
         bgSamples.push({ rgb: [255, 255, 255], weight: 1440 * 900 });
       }
@@ -691,13 +841,13 @@ async function analyzeWebPage(rawUrl) {
         const cs = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         const area = Math.max(1, rect.width * rect.height);
-        const bg = parseCssRgb(cs.backgroundColor);
+        const bg = parseCssColor(cs.backgroundColor);
         if (bg && area > 0) bgSamples.push({ rgb: bg, weight: Math.min(area, 1440 * 900) });
 
         const hasDirectText = Array.from(el.childNodes).some(
           (n) => n.nodeType === 3 && n.textContent && n.textContent.trim().length > 0,
         );
-        const fg = parseCssRgb(cs.color);
+        const fg = parseCssColor(cs.color);
         if (fg && hasDirectText && rect.width > 0 && rect.height > 0) {
           fgSamples.push({ rgb: fg, weight: Math.min(area, 20000) });
         }
