@@ -29,13 +29,21 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 | Opening PRs, managing labels, or reviewing GitHub settings              | [.agents/knowledge/platform.md](.agents/knowledge/platform.md)           |
 | Starting a behaviour-changing task, OpenSpec delta, or done check       | [.agents/knowledge/spec-workflow.md](.agents/knowledge/spec-workflow.md) |
 | Reviewing finished changes or running behavioral skill evaluations      | [.agents/knowledge/review.md](.agents/knowledge/review.md)               |
+| Running periodic harness cleanup or checking premise drift              | [.agents/knowledge/reclamation.md](.agents/knowledge/reclamation.md)     |
 
 ## Validation
 
 - Fast check (<10s): `just check-fast`
 - Full check: `just check`
 - Single test file: `just test-one <file>`
+- Harness self-check: `just check-harness`
 
 ## Keep In Sync
 
-<!-- harness: keep-in-sync -->
+Dispositions on drift: (1) fix small prose drift in the same change, (2) open a `harness:drift` note for deferred work, or (3) escalate conflicting rules to a human — conversation-only notes do not count. Code, `justfile`, and schemas outrank prose; when code changes invalidate a rule, update the rule in the same change.
+
+| Concern               | Source of Truth                  | Sync Target & Check                            |
+| --------------------- | -------------------------------- | ---------------------------------------------- |
+| Shipped components    | `skills/`, `mcp/`                | `openspec/specs/` (`just validate-plugin`)     |
+| Manifest & catalogs   | `plugin.json`, `mcp.json`        | `README.md` (human review) & `openspec/specs/` |
+| Task recipes & routes | `justfile`, `.agents/knowledge/` | `AGENTS.md` (`just check-harness`)             |

@@ -27,6 +27,9 @@ test-one file:
 validate-plugin:
     node scripts/validate-plugin.ts --root .
 
+check-harness:
+    node scripts/check-harness.ts --root .
+
 dist:
     node scripts/build-dist.ts --root .
 
@@ -35,4 +38,4 @@ dist-check:
 
 check-fast: format-check lint typecheck validate-plugin
 
-check: check-fast test dist-check
+check: check-fast check-harness test dist-check

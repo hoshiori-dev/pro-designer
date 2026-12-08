@@ -19,6 +19,6 @@ Read this when starting a behaviour-changing task, writing or approving an OpenS
 
 A change touching shipped components is complete only when:
 
-- `just check` passes (formatting, lint, typecheck, tests, `validate-plugin --dist-check`).
+- `just check` passes (formatting, lint, typecheck, tests, `validate-plugin --dist-check`, `check-harness`).
 - Script CLI contracts and credential-free `stdio` MCP `tools/list` smoke tests pass.
 - Behavioral evaluation matches the change's risk tier per [review](review.md), or any skipped/unverified check (e.g., Playwright Chromium or external API) is explicitly listed.
