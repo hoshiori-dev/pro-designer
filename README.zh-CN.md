@@ -161,7 +161,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 
 ### 单体技能发行包（单技能 / Gemini 网页版导入）
 
-自 `v0.2.0` 之后每次发版，除完整的 `pro-designer-<version>.zip` 插件归档外，GitHub Release 还会为本次相对上一个已发布正式版发生变更的每个技能单独附带 `<skill-name>.zip`（压缩包根目录直接为 `SKILL.md`）；对于包含 `scripts/*.mjs` 的技能，还会额外发布一份仅移除 `scripts/` 目录、其余内容完全不变的 `<skill-name>-gemini.zip`，方便直接在 Gemini 网页版（**自定义 -> 技能 -> 上传**）导入。
+自 `v0.2.0` 之后每次发版，除完整的 `pro-designer-<version>.zip` 插件归档外，GitHub Release 还会为本次相对上一个已发布正式版发生变更的每个技能单独附带 `<skill-name>.zip`（压缩包根目录直接为 `SKILL.md`）；对于包含 `scripts/*.mjs` 的技能，还会额外发布一份仅移除 `scripts/` 目录、其余内容完全不变的 `<skill-name>-gemini.zip`，方便直接在 Gemini 网页版（**自定义 -> 技能 -> 上传**）导入。由于移除了 `scripts/`，`SKILL.md` 中提及的本地脚本命令在 Gemini 网页版中无法执行；如需执行脚本，请在支持本地脚本的客户端中使用标准包。
 
 | 技能 | 标准包（含脚本） | Gemini 网页版包（无脚本） | 原生适配 Gemini 网页版 |
 | :--- | :--- | :--- | :--- |

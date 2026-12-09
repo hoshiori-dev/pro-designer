@@ -161,7 +161,7 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 
 ### Standalone Skill Releases (Single-Skill / Gemini Web App)
 
-Starting after `v0.2.0`, every tagged GitHub Release also attaches standalone `<skill-name>.zip` archives (with `SKILL.md` directly at each archive root) for each skill changed since the previous published release, alongside the full `pro-designer-<version>.zip` plugin package. For skills that bundle Node.js helper scripts (`scripts/*.mjs`), releases also include a `<skill-name>-gemini.zip` variant that simply removes `scripts/` (with all other files unchanged) so it can be uploaded directly to the Gemini Web App (**Customize -> Skills -> Upload**).
+Starting after `v0.2.0`, every tagged GitHub Release also attaches standalone `<skill-name>.zip` archives (with `SKILL.md` directly at each archive root) for each skill changed since the previous published release, alongside the full `pro-designer-<version>.zip` plugin package. For skills that bundle Node.js helper scripts (`scripts/*.mjs`), releases also include a `<skill-name>-gemini.zip` variant that simply removes `scripts/` (with all other files unchanged) so it can be uploaded directly to the Gemini Web App (**Customize -> Skills -> Upload**). Because `scripts/` is omitted, any local CLI commands referenced in `SKILL.md` will not execute in Gemini Web App; use the standard ZIP in a local Agent Plugins client when you need script execution.
 
 | Skill | Standard ZIP (with scripts) | Gemini Web App ZIP (no scripts) | Native to Gemini Web App |
 | :--- | :--- | :--- | :--- |
