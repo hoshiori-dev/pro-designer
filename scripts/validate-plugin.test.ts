@@ -4,7 +4,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { buildDistArchive } from "./build-dist.ts";
+import {
+  buildDistArchive,
+  buildSkillArchive,
+  buildSkillsDist,
+  detectChangedSkills,
+  findPreviousReleaseTag,
+  syncSkillReleaseLinks,
+  validateSkillArchive,
+} from "./build-dist.ts";
 import { parseSkillFrontmatter } from "./lib/frontmatter.ts";
 import { createZip, parseZip } from "./lib/zip.ts";
 import { markInternalSkills } from "./mark-internal-skills.ts";
@@ -298,5 +306,254 @@ describe("validate-plugin and build-dist", () => {
     assert.ok(
       arcErrors.some((e) => e.includes("links missing/excluded target: 'docs/MISSING.md'")),
     );
+  });
+
+  it("packages standalone per-skill ZIPs with root SKILL.md, detects changed skills, and syncs README links", () => {
+    const tmp = makeTempDir("pds-skill-zips-");
+
+    // 1. Standalone archives on all shipped skills (ensures PR gates validate all 11 skills)
+    const allSkillsOut = buildSkillsDist(".", {
+      outDir: path.join(tmp, "all-skills"),
+      validate: true,
+    });
+    assert.equal(allSkillsOut.count, 11);
+
+    const caseZip = buildSkillArchive(
+      ".",
+      "pds-case-builder",
+      path.join(tmp, "pds-case-builder.zip"),
+    );
+    assert.equal(caseZip.hasScripts, false);
+    assert.ok(caseZip.files.includes("SKILL.md"));
+    assert.ok(caseZip.files.includes("assets/case-prompt-template.md"));
+    assert.equal(
+      caseZip.files.some((f) => f.startsWith("skills/")),
+      false,
+    );
+    assert.deepEqual(validateSkillArchive(caseZip.archivePath, "pds-case-builder"), []);
+
+    const designMdZip = buildSkillArchive(".", "design-md", path.join(tmp, "design-md.zip"));
+    assert.equal(designMdZip.hasScripts, true);
+    assert.ok(designMdZip.files.includes("SKILL.md"));
+    assert.ok(designMdZip.files.includes("scripts/design-md.mjs"));
+    assert.deepEqual(validateSkillArchive(designMdZip.archivePath, "design-md"), []);
+
+    // Dangling symlink output target is refused
+    const danglingOut = path.join(tmp, "dangling-out.zip");
+    symlinkSync(path.join(tmp, "does-not-exist.zip"), danglingOut);
+    assert.throws(
+      () => buildSkillArchive(".", "pds-visual-prototyper", danglingOut),
+      /Refusing symlink output target/,
+    );
+
+    // 2. validateSkillArchive rejects nested root, symlinks, mismatched name, case-variant README, and broken links,
+    //    while allowing valid relative directory links (e.g. [scripts](scripts/))
+    const goodDirLinkZip = path.join(tmp, "good-dir-link.zip");
+    writeFileSync(
+      goodDirLinkZip,
+      createZip([
+        {
+          name: "SKILL.md",
+          data: Buffer.from("---\nname: alpha\ndescription: ok\n---\nSee [scripts](scripts/).\n"),
+        },
+        { name: "scripts/run.mjs", data: Buffer.from("console.log('ok');\n") },
+      ]),
+    );
+    assert.deepEqual(validateSkillArchive(goodDirLinkZip, "alpha"), []);
+
+    const badMissingRoot = path.join(tmp, "bad-missing-root.zip");
+    writeFileSync(
+      badMissingRoot,
+      createZip([{ name: "alpha/SKILL.md", data: Buffer.from("---\nname: alpha\n---\n") }]),
+    );
+    assert.ok(
+      validateSkillArchive(badMissingRoot, "alpha").some((e) =>
+        e.includes("missing root SKILL.md"),
+      ),
+    );
+
+    const badSymAndLink = path.join(tmp, "bad-sym-link.zip");
+    writeFileSync(
+      badSymAndLink,
+      createZip([
+        {
+          name: "SKILL.md",
+          data: Buffer.from(
+            "---\nname: wrong-name\ndescription: x\n---\nSee [ref](missing.md) and [root](/).\n",
+          ),
+        },
+        { name: "readme.md", data: Buffer.from("forbidden\n") },
+        { name: "sym.txt", data: Buffer.from("../secret"), mode: 0o120777 },
+      ]),
+    );
+    const badErrs = validateSkillArchive(badSymAndLink, "alpha");
+    assert.ok(badErrs.some((e) => e.includes("forbidden symlink entry")));
+    assert.ok(badErrs.some((e) => e.includes("forbidden nested README.md")));
+    assert.ok(badErrs.some((e) => e.includes("does not match 'alpha'")));
+    assert.ok(badErrs.some((e) => e.includes("links missing file 'missing.md'")));
+    assert.ok(badErrs.some((e) => e.includes("links absolute path '/'")));
+
+    // 3. findPreviousReleaseTag (incl. numeric prerelease ordering) + non-ASCII diff + syncSkillReleaseLinks
+    const repo = path.join(tmp, "repo");
+    const gitEnv = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TEMPLATE_DIR: "",
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    mkdirSync(path.join(repo, "skills", "alpha", "assets"), { recursive: true });
+    mkdirSync(path.join(repo, "skills", "beta", "assets"), { recursive: true });
+    writeFileSync(
+      path.join(repo, "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Alpha v1.\n---\n# Alpha\n",
+    );
+    const movableContent = `${"Reusable benchmark card payload.\n".repeat(12)}`;
+    writeFileSync(path.join(repo, "skills", "alpha", "assets", "moved.md"), movableContent);
+    writeFileSync(
+      path.join(repo, "skills", "beta", "SKILL.md"),
+      "---\nname: beta\ndescription: Beta v1.\n---\n# Beta\n",
+    );
+    writeFileSync(
+      path.join(repo, "README.md"),
+      [
+        "| Skill | Latest |",
+        "| :--- | :--- |",
+        "| `alpha` | <!-- skill-download:alpha --> [alpha.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/alpha.zip) |",
+        "| `beta` | <!-- skill-download:beta --> [beta.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/beta.zip) |",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(repo, "README.zh-CN.md"),
+      "| `alpha` | <!-- skill-download:alpha --> *(old)* |\n| `beta` | <!-- skill-download:beta --> *(old)* |\n",
+    );
+
+    execFileSync("git", ["init", "--template="], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "v0.1.0-rc.2"], {
+      cwd: repo,
+      env: gitEnv,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["tag", "v0.1.0-rc.2"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+
+    writeFileSync(
+      path.join(repo, "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Alpha rc10.\n---\n# Alpha\n",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "v0.1.0-rc.10"], {
+      cwd: repo,
+      env: gitEnv,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["tag", "v0.1.0-rc.10"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+
+    mkdirSync(path.join(repo, "skills", "beta", "assets"), { recursive: true });
+    writeFileSync(path.join(repo, "skills", "beta", "assets", "中文模板.md"), "# 中文\n");
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "v0.2.0"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["tag", "v0.2.0"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+
+    assert.equal(findPreviousReleaseTag(repo), "v0.1.0-rc.10");
+    assert.deepEqual(detectChangedSkills(repo, "v0.1.0-rc.10").skills, ["beta"]);
+
+    const distRes = buildSkillsDist(repo, {
+      outDir: path.join(tmp, "repo-skills-out"),
+      changedSincePrevTag: true,
+      validate: true,
+    });
+    assert.equal(distRes.baseRef, "v0.1.0-rc.10");
+    assert.deepEqual(
+      distRes.archives.map((a) => a.skill),
+      ["beta"],
+    );
+
+    const syncRes = syncSkillReleaseLinks(repo, "0.2.0", ["beta"]);
+    assert.deepEqual(syncRes.updatedFiles, ["README.md", "README.zh-CN.md"]);
+    const updatedReadme = readFileSync(path.join(repo, "README.md"), "utf8");
+    assert.ok(updatedReadme.includes("releases/download/v0.1.0/alpha.zip"));
+    assert.ok(
+      updatedReadme.includes(
+        "[beta.zip (v0.2.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.2.0/beta.zip)",
+      ),
+    );
+
+    // Cross-skill file move reports BOTH source (alpha) and destination (beta), and syncSkillReleaseLinks stays atomic
+    rmSync(path.join(repo, "skills", "alpha", "assets", "moved.md"));
+    writeFileSync(path.join(repo, "skills", "beta", "assets", "moved.md"), movableContent);
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "v0.3.0-move"], {
+      cwd: repo,
+      env: gitEnv,
+      stdio: "ignore",
+    });
+    assert.deepEqual(detectChangedSkills(repo, "v0.2.0").skills, ["alpha", "beta"]);
+
+    mkdirSync(path.join(repo, "skills", "gamma"), { recursive: true });
+    writeFileSync(
+      path.join(repo, "skills", "gamma", "SKILL.md"),
+      "---\nname: gamma\ndescription: Gamma v1.\n---\n# Gamma\n",
+    );
+    const readmeWithGamma = `${updatedReadme}| \`gamma\` | <!-- skill-download:gamma --> *(pending)* |\n`;
+    writeFileSync(path.join(repo, "README.md"), readmeWithGamma);
+    assert.throws(
+      () => syncSkillReleaseLinks(repo, "0.3.0", ["beta", "gamma"]),
+      /Missing download marker '<!-- skill-download:gamma -->' in README\.zh-CN\.md/,
+    );
+    assert.equal(readFileSync(path.join(repo, "README.md"), "utf8"), readmeWithGamma);
+
+    // 4. CLI --skills mode succeeds with bounded JSON and rejects invalid flag combinations with exit 2
+    const cliOutDir = path.join(tmp, "cli-skills");
+    const cliStdout = execFileSync(
+      "node",
+      [
+        "scripts/build-dist.ts",
+        "--skills",
+        "--root",
+        ".",
+        "--out-dir",
+        cliOutDir,
+        "--skill",
+        "pds-case-builder",
+        "--skill",
+        "pds-visual-prototyper",
+        "--validate",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.ok(cliStdout.length <= 10_000);
+    const cliJson = JSON.parse(cliStdout) as {
+      ok: boolean;
+      mode: string;
+      count: number;
+      archives: Array<{ skill: string; hasScripts: boolean }>;
+    };
+    assert.equal(cliJson.ok, true);
+    assert.equal(cliJson.mode, "skills");
+    assert.equal(cliJson.count, 2);
+    assert.deepEqual(
+      cliJson.archives.map((a) => ({ skill: a.skill, hasScripts: a.hasScripts })),
+      [
+        { skill: "pds-case-builder", hasScripts: false },
+        { skill: "pds-visual-prototyper", hasScripts: false },
+      ],
+    );
+
+    for (const badArgs of [
+      ["scripts/build-dist.ts", "--validate"],
+      ["scripts/build-dist.ts", "--skills", "--out", path.join(tmp, "x.zip")],
+      ["scripts/build-dist.ts", "--skills", "--skill", "design-md", "--changed-since-prev-tag"],
+    ]) {
+      assert.throws(
+        () => execFileSync("node", badArgs, { stdio: "pipe" }),
+        (err: unknown) =>
+          typeof err === "object" && err !== null && "status" in err && err.status === 2,
+      );
+    }
   });
 });

@@ -23,7 +23,7 @@ jobs:
 
       - name: Verify tagged commit is on main
         run: |
-          git fetch origin main
+          git fetch origin main --tags
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Verify tag matches plugin.json version
@@ -71,14 +71,24 @@ jobs:
       - name: Secret scan before release
         run: betterleaks git --redact --no-banner
 
-      - name: Build and validate release archive
+      - name: Build and validate release archives
         env:
           TAG_VER: ${{ steps.tag.outputs.tag_ver }}
         run: |
+          rm -rf dist
           ARCHIVE="dist/pro-designer-${TAG_VER}.zip"
           node scripts/build-dist.ts --root . --out "$ARCHIVE"
           node scripts/validate-plugin.ts --root . --dist-check --dist "$ARCHIVE"
-          (cd dist && sha256sum "pro-designer-${TAG_VER}.zip" > "pro-designer-${TAG_VER}.zip.sha256")
+          node scripts/build-dist.ts --skills --root . --out-dir dist/skills --changed-since-prev-tag --validate
+          (
+            cd dist
+            sha256sum "pro-designer-${TAG_VER}.zip" > "pro-designer-${TAG_VER}.zip.sha256"
+            shopt -s nullglob
+            SKILL_ZIPS=(skills/*.zip)
+            if [ "${#SKILL_ZIPS[@]}" -gt 0 ]; then
+              (cd skills && sha256sum *.zip > ../skills-sha256sums.txt)
+            fi
+          )
 
       - name: Extract CHANGELOG release notes
         env:
@@ -106,6 +116,8 @@ jobs:
           path: |
             dist/pro-designer-${{ steps.tag.outputs.tag_ver }}.zip
             dist/pro-designer-${{ steps.tag.outputs.tag_ver }}.zip.sha256
+            dist/skills/*.zip
+            dist/skills-sha256sums.txt
             dist/release-notes.md
 
   publish:
@@ -127,14 +139,20 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
           TAG_VER: ${{ needs.verify-and-build.outputs.tag_ver }}
         run: |
-          ARCHIVE="dist/pro-designer-${TAG_VER}.zip"
-          CHECKSUM="dist/pro-designer-${TAG_VER}.zip.sha256"
+          ASSETS=("dist/pro-designer-${TAG_VER}.zip" "dist/pro-designer-${TAG_VER}.zip.sha256")
+          shopt -s nullglob
+          for skill_zip in dist/skills/*.zip; do
+            ASSETS+=("$skill_zip")
+          done
+          if [ -f dist/skills-sha256sums.txt ]; then
+            ASSETS+=("dist/skills-sha256sums.txt")
+          fi
           if [ -s dist/release-notes.md ]; then
-            gh release create "${TAG_NAME}" "$ARCHIVE" "$CHECKSUM" \
+            gh release create "${TAG_NAME}" "${ASSETS[@]}" \
               --title "pro-designer ${TAG_NAME}" \
               --notes-file dist/release-notes.md
           else
-            gh release create "${TAG_NAME}" "$ARCHIVE" "$CHECKSUM" \
+            gh release create "${TAG_NAME}" "${ASSETS[@]}" \
               --title "pro-designer ${TAG_NAME}" \
               --generate-notes
           fi

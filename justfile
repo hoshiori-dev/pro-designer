@@ -41,6 +41,9 @@ check-harness:
 dist:
     node scripts/build-dist.ts --root .
 
+dist-skills:
+    node scripts/build-dist.ts --skills --root . --validate
+
 dist-check:
     node scripts/validate-plugin.ts --root . --dist-check
 
