@@ -1,6 +1,6 @@
 {
   "name": "pro-designer",
-  "version": "0.3.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Cross-framework design engineering Agent Plugin (Agent Plugins v1.0.0 baseline)",

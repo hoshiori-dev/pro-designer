@@ -40,7 +40,7 @@ function printHelp(): void {
     "standalone single-skill ZIP archives (SKILL.md at archive root, plus <skill>-gemini.zip with scripts/ stripped for Gemini Web App).",
     "",
     "Example:",
-    "  node scripts/build-dist.ts --root . --out dist/pro-designer-0.3.0.zip",
+    "  node scripts/build-dist.ts --root . --out dist/pro-designer-0.2.0.zip",
     "  node scripts/build-dist.ts --skills --root . --changed-since-prev-tag --validate",
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
