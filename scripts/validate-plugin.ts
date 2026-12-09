@@ -4,14 +4,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildDistArchive } from "./build-dist.ts";
 import { extractRelativeLinks, parseSkillFrontmatter } from "./lib/frontmatter.ts";
+import { compareSemver, SEMVER_RE } from "./lib/semver.ts";
 import { parseZip } from "./lib/zip.ts";
 
 const MAX_SKILL_LINES = 500;
 const MAX_SKILL_DESC_CHARS = 600;
 const MAX_COMBINED_DESC_CHARS = 5000;
 const MAX_COMPATIBILITY_CHARS = 500;
-const SEMVER_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const ALLOWED_DIST_ROOT_FILES = new Set([
@@ -65,18 +64,6 @@ function printHelp(): void {
     "  node scripts/validate-plugin.ts --root . --dist-check",
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
-}
-
-function compareSemver(a: string, b: string): number {
-  const parse = (v: string) => {
-    const core = (v.split("+")[0] ?? "").split("-")[0] ?? "";
-    return core.split(".").map((n) => Number.parseInt(n, 10));
-  };
-  const [aMaj = 0, aMin = 0, aPat = 0] = parse(a);
-  const [bMaj = 0, bMin = 0, bPat = 0] = parse(b);
-  if (aMaj !== bMaj) return aMaj - bMaj;
-  if (aMin !== bMin) return aMin - bMin;
-  return aPat - bPat;
 }
 
 const PLUGIN_SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
