@@ -15,7 +15,7 @@ Perform deterministic perceptual color math on explicit color values or existing
 2. **Select the deterministic operation using [color-ops.mjs](scripts/color-ops.mjs)** (`--help` for flags):
    - **Contrast solving (`solve-contrast`):** when a foreground/background pair misses target APCA Lc or WCAG contrast, keep hue `H` (and sRGB-clamped chroma `C`) fixed and compute both `darker` and `lighter` passing `L` options:
      ```bash
-     node "${PLUGIN_ROOT}/skills/oklch-color-ops/scripts/color-ops.mjs" solve-contrast \
+     node scripts/color-ops.mjs solve-contrast \
        --fg "#F0562A" --bg "#F6F3EC" --target-apca 60
      ```
      Present every valid direction to the designer rather than silently choosing lighter vs. darker.

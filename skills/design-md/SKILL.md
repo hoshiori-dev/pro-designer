@@ -32,19 +32,19 @@ Create, validate, compare, and export compliant Google Labs `DESIGN.md` specific
 
 1. Scaffold a clean baseline if starting from scratch or an existing `palette.json`:
    ```bash
-   node "${PLUGIN_ROOT}/skills/design-md/scripts/design-md.mjs" scaffold \
+   node scripts/design-md.mjs scaffold \
      --name "<Theme Name>" \
      --out DESIGN.md \
      --palette tokens/palette.json
    ```
 2. Validate structure, YAML keys, token references (`{path.to.token}`), component contrast, heading sequence, and `@`-references offline:
    ```bash
-   node "${PLUGIN_ROOT}/skills/design-md/scripts/design-md.mjs" lint --file DESIGN.md
+   node scripts/design-md.mjs lint --file DESIGN.md
    ```
    (When online and requested, cross-check with `npx -p @google/design.md designmd lint DESIGN.md`.)
 3. Compare versions for regressions or export tokens (`dtcg`, `css-tailwind`, `json-tailwind`, `css-vars`):
    ```bash
-   node "${PLUGIN_ROOT}/skills/design-md/scripts/design-md.mjs" export \
+   node scripts/design-md.mjs export \
      --file DESIGN.md \
      --format css-tailwind \
      --out theme.css

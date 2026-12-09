@@ -172,7 +172,7 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
    mkdir -p ~/.claude/skills
    cp -R pro-designer/skills/* ~/.claude/skills/
    ```
-   > **Note:** Check skill paths if your setup relies on `${PLUGIN_ROOT}` expansion; copy each skill directory cleanly so bundled helpers stay adjacent to their `SKILL.md`. If you want AI image generation inside Claude Code, mount any image generation MCP server of your choice or supply `.pro-designer/workspace/moodboard.png` directly.
+   > **Note:** Copy each skill directory intact so skill-root relative `scripts/` and `assets/` helpers stay adjacent to their `SKILL.md` (no `${PLUGIN_ROOT}` expansion required). If you want AI image generation inside Claude Code, mount any image generation MCP server of your choice or supply `.pro-designer/workspace/moodboard.png` directly.
 
 </details>
 

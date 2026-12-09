@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -1720,5 +1721,39 @@ describe("shipped runtime scripts", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
+  });
+
+  it("shipped SKILL.md files use only skill-root relative scripts without PLUGIN_ROOT or cross-skill script paths", () => {
+    const pluginRootToken = ["$", "{PLUGIN_ROOT}"].join("");
+    const skillsRoot = path.resolve("skills");
+    for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const skillDir = path.join(skillsRoot, entry.name);
+      const skillMd = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+      assert.equal(
+        skillMd.includes(pluginRootToken),
+        false,
+        `skills/${entry.name}/SKILL.md must not reference ${pluginRootToken}`,
+      );
+      assert.equal(
+        /\.\.[/\\].*scripts[/\\]/.test(skillMd),
+        false,
+        `skills/${entry.name}/SKILL.md must not escape via ../.../scripts/`,
+      );
+      for (const match of skillMd.matchAll(/skills\/([a-z0-9-]+)\/scripts\//g)) {
+        assert.fail(
+          `skills/${entry.name}/SKILL.md must not reference cross-skill or repo-root path skills/${match[1]}/scripts/`,
+        );
+      }
+      for (const match of skillMd.matchAll(/\bscripts\/([a-zA-Z0-9._-]+\.mjs)\b/g)) {
+        const scriptFile = match[1];
+        assert.ok(scriptFile);
+        assert.equal(
+          existsSync(path.join(skillDir, "scripts", scriptFile)),
+          true,
+          `skills/${entry.name}/SKILL.md references missing scripts/${scriptFile}`,
+        );
+      }
+    }
   });
 });

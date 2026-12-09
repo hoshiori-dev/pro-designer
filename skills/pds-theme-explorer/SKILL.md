@@ -27,7 +27,7 @@ Done when: `.pro-designer/workspace/moodboard.png` exists and is approved by the
 1. Run [palette-engine.mjs](scripts/palette-engine.mjs) (`--help` for flags) to cluster `moodboard.png` in Oklch space and write `.pro-designer/workspace/palette.json`:
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/palette-engine.mjs" extract \
+   node scripts/palette-engine.mjs extract \
      --image .pro-designer/workspace/moodboard.png \
      --out .pro-designer/workspace/palette.json
    ```
@@ -35,7 +35,7 @@ Done when: `.pro-designer/workspace/moodboard.png` exists and is approved by the
 3. Compile the serverless interactive studio via [build-studio.mjs](scripts/build-studio.mjs):
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-studio.mjs" \
+   node scripts/build-studio.mjs \
      --workspace .pro-designer/workspace
    ```
 
@@ -51,7 +51,7 @@ Done when: `palette.json` passes `palette-engine.mjs validate` and `studio.html`
 3. Build the panoramic comparison page via [build-workbench.mjs](scripts/build-workbench.mjs):
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-workbench.mjs" \
+   node scripts/build-workbench.mjs \
      --workspace .pro-designer/workspace
    ```
 4. **Bidirectional loop:**

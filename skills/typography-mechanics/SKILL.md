@@ -16,7 +16,7 @@ Execute deterministic typography engineering while keeping all font-pairing and 
    - Collect objective constraints from the designer (category, script coverage such as `cjk-sc`/`latin`, variable axes, tabular numerals).
    - Run [type-engine.mjs](scripts/type-engine.mjs) (`--help` for all flags) `filter` and `specimen` to emit a serverless `type-specimen.html` for visual selection:
      ```bash
-     node "${PLUGIN_ROOT}/skills/typography-mechanics/scripts/type-engine.mjs" specimen \
+     node scripts/type-engine.mjs specimen \
        --fonts "Inter,Newsreader,JetBrains Mono" \
        --out .pro-designer/workspace/type-specimen.html
      ```

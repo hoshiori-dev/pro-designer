@@ -14,7 +14,7 @@ Translate an approved `/_visual_prototypes/` view into a specification-only hand
 1. Capture multi-viewport and interactive state screenshots into `.pro-designer/handoff/<view-name>/snapshots/` via [capture-and-verify.mjs](scripts/capture-and-verify.mjs) (`--help` for flags):
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-handoff/scripts/capture-and-verify.mjs" capture \
+   node scripts/capture-and-verify.mjs capture \
      --url <local-prototype-url> \
      --handoff-dir .pro-designer/handoff/<view-name>
    ```
@@ -30,7 +30,7 @@ Translate an approved `/_visual_prototypes/` view into a specification-only hand
 4. Run the compliance gate before marking handoff ready:
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-handoff/scripts/capture-and-verify.mjs" verify \
+   node scripts/capture-and-verify.mjs verify \
      --handoff-dir .pro-designer/handoff/<view-name>
    ```
 5. Leave the production execution setup (fresh session, subagent, or current session) to the designer; never delete `/_visual_prototypes/` without explicit designer request.

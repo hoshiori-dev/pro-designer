@@ -20,7 +20,7 @@ Deconstruct existing visual references (graphic posters, UI screenshots, or web 
 
 1. **Stage raw inputs & measure telemetry:** keep source files inside `.pro-designer/workspace/_references/` and run [distill-reference.mjs](scripts/distill-reference.mjs) (`--help` for flags):
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-design-distiller/scripts/distill-reference.mjs" image \
+   node scripts/distill-reference.mjs image \
      --input .pro-designer/workspace/_references/poster.png \
      --out .pro-designer/workspace/telemetry.json
    ```
@@ -32,7 +32,7 @@ Deconstruct existing visual references (graphic posters, UI screenshots, or web 
    - **Discard (Strip List):** specific logos, copy, photography, proprietary art, and layout boilerplate excluded.
 4. **Seed workspace & transition into Theme Explorer:**
    - Run `distill-reference.mjs seed-workspace` (applying `--hue-shift`, `--flip-polarity`, or `--polarity dual` as needed) to write `.pro-designer/workspace/palette.json`.
-   - Synthesize a **new** `.pro-designer/workspace/moodboard.png` reflecting the blended thesis (using the host's native image tool, a user-configured image MCP, or a designer-supplied image from your prompt), summarize initial hypotheses in `.pro-designer/workspace/aesthetic-decisions.md`, and open the studio via `node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-studio.mjs" --workspace .pro-designer/workspace`.
-   - Hand directly to **`pds-theme-explorer` (Step 2 Studio tuning & Step 3 Case Probing) -> `pds-theme-compiler`**.
+   - Synthesize a **new** `.pro-designer/workspace/moodboard.png` reflecting the blended thesis (using the host's native image tool, a user-configured image MCP, or a designer-supplied image from your prompt) and summarize initial hypotheses in `.pro-designer/workspace/aesthetic-decisions.md`.
+   - Delegate `studio.html` generation and Step 2/3 continuation directly to the **`pds-theme-explorer`** skill.
 
-Done when: `design-study.md`, `telemetry.json`, valid `palette.json`, newly synthesized `moodboard.png`, and `studio.html` exist in `.pro-designer/workspace/` ready for `pds-theme-explorer` Step 2/3.
+Done when: `design-study.md`, `telemetry.json`, valid `palette.json`, newly synthesized `moodboard.png`, and `aesthetic-decisions.md` exist in `.pro-designer/workspace/` and control hands off to `pds-theme-explorer` for Step 2/3.
