@@ -23,3 +23,12 @@ Distills existing graphic/print images or web pages into measured Oklch, typogra
 
 - **WHEN** `distill-reference.mjs seed-workspace` runs with `--hue-shift 35 --flip-polarity`
 - **THEN** the emitted `palette.json` passes `palette-engine.mjs validate` with APCA contrast preserved and `_references/` isolated in the workspace
+
+### Requirement: Skill-Level Studio Delegation
+
+`pds-design-distiller` SHALL invoke its bundled script strictly via `scripts/distill-reference.mjs` and SHALL delegate `studio.html` compilation and Step 2/3 continuation to `pds-theme-explorer` at the skill level rather than invoking another skill's script path.
+
+#### Scenario: Delegating studio generation to Theme Explorer
+
+- **WHEN** `pds-design-distiller` finishes `scripts/distill-reference.mjs seed-workspace` and `moodboard.png` synthesis
+- **THEN** it delegates studio generation and Step 2/3 continuation to `pds-theme-explorer` without referencing `${PLUGIN_ROOT}` or `pds-theme-explorer/scripts/`
