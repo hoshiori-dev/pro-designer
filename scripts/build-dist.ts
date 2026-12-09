@@ -37,7 +37,7 @@ function printHelp(): void {
     "  node scripts/build-dist.ts --skills [--root <dir>] [--out-dir <dir>] [--skill <name>]... [--changed-since <ref> | --changed-since-prev-tag [--published-tags-file <path>]] [--validate] [--sync-readme-version <X.Y.Z>]",
     "",
     "Build a portable Agent Plugin release archive from an explicit allowlist, or package",
-    "standalone single-skill ZIP archives (SKILL.md at archive root), rejecting symlinks and internal paths.",
+    "standalone single-skill ZIP archives (SKILL.md at archive root, plus <skill>-gemini.zip with scripts/ stripped for Gemini Web App).",
     "",
     "Example:",
     "  node scripts/build-dist.ts --root . --out dist/pro-designer-0.2.0.zip",
@@ -298,6 +298,7 @@ export function buildSkillArchive(
   rootDir: string,
   skillName: string,
   outPath?: string,
+  options: { stripScripts?: boolean } = {},
 ): { skill: string; archivePath: string; files: string[]; bytes: number; hasScripts: boolean } {
   if (!SKILL_NAME_RE.test(skillName)) {
     throw new Error(`Invalid skill name '${skillName}'.`);
@@ -320,14 +321,16 @@ export function buildSkillArchive(
     throw new Error(`Expected non-symlink directory for skill: skills/${skillName}`);
   }
 
-  const targetOut = path.resolve(
-    resolvedRoot,
-    outPath ?? path.join("dist", "skills", `${skillName}.zip`),
-  );
+  const stripScripts = Boolean(options.stripScripts);
+  const defaultFile = stripScripts ? `${skillName}-gemini.zip` : `${skillName}.zip`;
+  const targetOut = path.resolve(resolvedRoot, outPath ?? path.join("dist", "skills", defaultFile));
   assertSafeOutputTarget(targetOut, resolvedRoot);
 
   const entries: ZipInputEntry[] = [];
-  collectDirEntries(skillRoot, skillRoot, "", entries, true);
+  collectDirEntries(skillRoot, skillRoot, "", entries, {
+    forbidNestedReadme: true,
+    stripScripts,
+  });
   if (!entries.some((e) => e.name === "SKILL.md")) {
     throw new Error(`Missing SKILL.md at root of skills/${skillName}`);
   }
@@ -346,7 +349,11 @@ export function buildSkillArchive(
   };
 }
 
-export function validateSkillArchive(zipPath: string, expectedSkillName?: string): string[] {
+export function validateSkillArchive(
+  zipPath: string,
+  expectedSkillName?: string,
+  options: { stripScripts?: boolean } = {},
+): string[] {
   const errors: string[] = [];
   let lst: ReturnType<typeof lstatSync>;
   try {
@@ -390,6 +397,11 @@ export function validateSkillArchive(zipPath: string, expectedSkillName?: string
     if (entry.name.startsWith("__MACOSX/")) {
       errors.push(`Skill archive contains __MACOSX directory entry: ${entry.name}`);
     }
+    if (options.stripScripts && (entry.name === "scripts" || entry.name.startsWith("scripts/"))) {
+      errors.push(
+        `Skill archive contains scripts entry forbidden in stripped Gemini package: ${entry.name}`,
+      );
+    }
     entryByName.set(entry.name, entry.data);
   }
   if (totalUncompressed > MAX_SKILL_ZIP_BYTES) {
@@ -420,12 +432,19 @@ export function validateSkillArchive(zipPath: string, expectedSkillName?: string
         continue;
       }
       const normalized = path.posix.normalize(rel).replace(/^\.\//, "").replace(/\/+$/, "");
+      if (normalized === ".." || normalized.startsWith("../")) {
+        errors.push(`Skill archive SKILL.md links escaping path '${rel}'.`);
+        continue;
+      }
+      if (options.stripScripts && (normalized === "scripts" || normalized.startsWith("scripts/"))) {
+        continue;
+      }
       const hasTarget =
         normalized === "" ||
         normalized === "." ||
         entryByName.has(normalized) ||
         [...entryByName.keys()].some((k) => k.startsWith(`${normalized}/`));
-      if (normalized === ".." || normalized.startsWith("../") || !hasTarget) {
+      if (!hasTarget) {
         errors.push(`Skill archive SKILL.md links missing file '${rel}'.`);
       }
     }
@@ -460,16 +479,19 @@ export function buildSkillsDist(
     fileCount: number;
     bytes: number;
     hasScripts: boolean;
+    geminiArchivePath: string | null;
+    geminiFileCount: number | null;
+    geminiBytes: number | null;
   }>;
 } {
   const resolvedRoot = path.resolve(rootDir);
   const outDir = path.resolve(resolvedRoot, options.outDir ?? path.join("dist", "skills"));
+  const shipped = new Set(listShippedSkills(resolvedRoot));
 
   let baseRef: string | null = null;
   let targetSkills: string[];
 
   if (options.skills && options.skills.length > 0) {
-    const shipped = new Set(listShippedSkills(resolvedRoot));
     for (const s of options.skills) {
       if (!shipped.has(s)) {
         throw new Error(`Unknown skill '${s}'. Available: ${[...shipped].sort().join(", ")}`);
@@ -482,7 +504,7 @@ export function buildSkillsDist(
       : (options.changedSince ?? null);
     targetSkills = detectChangedSkills(resolvedRoot, baseRef).skills;
   } else {
-    targetSkills = listShippedSkills(resolvedRoot);
+    targetSkills = [...shipped].sort();
   }
 
   const archives: Array<{
@@ -491,6 +513,9 @@ export function buildSkillsDist(
     fileCount: number;
     bytes: number;
     hasScripts: boolean;
+    geminiArchivePath: string | null;
+    geminiFileCount: number | null;
+    geminiBytes: number | null;
   }> = [];
 
   for (const skill of targetSkills) {
@@ -501,12 +526,40 @@ export function buildSkillsDist(
         throw new Error(`Validation failed for ${skill}.zip: ${errs.join("; ")}`);
       }
     }
+
+    let geminiArchivePath: string | null = null;
+    let geminiFileCount: number | null = null;
+    let geminiBytes: number | null = null;
+    if (built.hasScripts) {
+      if (shipped.has(`${skill}-gemini`)) {
+        throw new Error(`Gemini stripped ZIP name collides with existing skill '${skill}-gemini'.`);
+      }
+      const geminiBuilt = buildSkillArchive(
+        resolvedRoot,
+        skill,
+        path.join(outDir, `${skill}-gemini.zip`),
+        { stripScripts: true },
+      );
+      if (options.validate) {
+        const gErrs = validateSkillArchive(geminiBuilt.archivePath, skill, { stripScripts: true });
+        if (gErrs.length > 0) {
+          throw new Error(`Validation failed for ${skill}-gemini.zip: ${gErrs.join("; ")}`);
+        }
+      }
+      geminiArchivePath = geminiBuilt.archivePath;
+      geminiFileCount = geminiBuilt.files.length;
+      geminiBytes = geminiBuilt.bytes;
+    }
+
     archives.push({
       skill: built.skill,
       archivePath: built.archivePath,
       fileCount: built.files.length,
       bytes: built.bytes,
       hasScripts: built.hasScripts,
+      geminiArchivePath,
+      geminiFileCount,
+      geminiBytes,
     });
   }
 
@@ -518,6 +571,14 @@ export function buildSkillsDist(
     count: archives.length,
     archives,
   };
+}
+
+function skillHasScripts(rootDir: string, skillName: string): boolean {
+  const scriptsDir = path.join(rootDir, "skills", skillName, "scripts");
+  if (!existsSync(scriptsDir)) return false;
+  const st = lstatSync(scriptsDir);
+  if (st.isSymbolicLink() || !st.isDirectory()) return false;
+  return readdirSync(scriptsDir).some((child) => child !== ".DS_Store");
 }
 
 export function syncSkillReleaseLinks(
@@ -554,8 +615,22 @@ export function syncSkillReleaseLinks(
           `Missing download marker '<!-- skill-download:${skill} -->' in ${relName}.`,
         );
       }
-      const downloadUrl = `${REPO_RELEASES_BASE}/v${releaseVersion}/${skill}.zip`;
-      next = next.replace(markerRe, `$1 [${skill}.zip (v${releaseVersion})](${downloadUrl}) `);
+      const standardUrl = `${REPO_RELEASES_BASE}/v${releaseVersion}/${skill}.zip`;
+      next = next.replace(markerRe, `$1 [${skill}.zip (v${releaseVersion})](${standardUrl}) `);
+
+      const geminiMarkerRe = new RegExp(
+        `(<!--\\s*skill-download-gemini:${skill}\\s*-->)([^|\\r\\n]*)`,
+        "g",
+      );
+      if (!geminiMarkerRe.test(next)) {
+        throw new Error(
+          `Missing download marker '<!-- skill-download-gemini:${skill} -->' in ${relName}.`,
+        );
+      }
+      const hasScripts = skillHasScripts(resolvedRoot, skill);
+      const geminiFile = hasScripts ? `${skill}-gemini.zip` : `${skill}.zip`;
+      const geminiUrl = `${REPO_RELEASES_BASE}/v${releaseVersion}/${geminiFile}`;
+      next = next.replace(geminiMarkerRe, `$1 [${geminiFile} (v${releaseVersion})](${geminiUrl}) `);
     }
     if (next !== orig) {
       pendingWrites.push({ relName, filePath, content: next });
@@ -578,7 +653,7 @@ function collectDirEntries(
   absDir: string,
   relPrefix: string,
   out: ZipInputEntry[],
-  forbidNestedReadme = false,
+  options: { forbidNestedReadme?: boolean; stripScripts?: boolean } = {},
 ): void {
   const dirStat = lstatSync(absDir);
   if (dirStat.isSymbolicLink()) {
@@ -591,9 +666,10 @@ function collectDirEntries(
   const children = readdirSync(absDir).sort();
   for (const child of children) {
     if (child === ".DS_Store") continue;
+    if (options.stripScripts && relPrefix === "" && child === "scripts") continue;
     const childAbs = path.join(absDir, child);
     const childRel = relPrefix ? `${relPrefix}/${child}` : child;
-    if (forbidNestedReadme && child.toLowerCase() === "readme.md") {
+    if (options.forbidNestedReadme && child.toLowerCase() === "readme.md") {
       throw new Error(`Forbidden nested README.md inside skill package: ${childRel}`);
     }
     const lst = lstatSync(childAbs);
@@ -606,7 +682,7 @@ function collectDirEntries(
       throw new Error(`Path escapes root: ${childRel}`);
     }
     if (real.isDirectory()) {
-      collectDirEntries(rootDir, childAbs, childRel, out, forbidNestedReadme);
+      collectDirEntries(rootDir, childAbs, childRel, out, options);
     } else if (real.isFile()) {
       out.push({ name: childRel, data: readFileSync(childAbs), mode: lst.mode });
     }

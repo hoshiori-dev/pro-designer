@@ -311,12 +311,33 @@ describe("validate-plugin and build-dist", () => {
   it("packages standalone per-skill ZIPs with root SKILL.md, detects changed skills, and syncs README links", () => {
     const tmp = makeTempDir("pds-skill-zips-");
 
-    // 1. Standalone archives on all shipped skills (ensures PR gates validate all 11 skills)
+    // 1. Standalone archives on all shipped skills (11 standard + 9 script-stripped -gemini.zip archives)
     const allSkillsOut = buildSkillsDist(".", {
       outDir: path.join(tmp, "all-skills"),
       validate: true,
     });
     assert.equal(allSkillsOut.count, 11);
+    assert.equal(allSkillsOut.archives.filter((a) => a.geminiArchivePath !== null).length, 9);
+    const caseEntry = allSkillsOut.archives.find((a) => a.skill === "pds-case-builder");
+    const protoEntry = allSkillsOut.archives.find((a) => a.skill === "pds-visual-prototyper");
+    assert.equal(caseEntry?.geminiArchivePath, null);
+    assert.equal(protoEntry?.geminiArchivePath, null);
+
+    const designMdEntry = allSkillsOut.archives.find((a) => a.skill === "design-md");
+    assert.ok(designMdEntry?.geminiArchivePath);
+    assert.deepEqual(
+      validateSkillArchive(designMdEntry.geminiArchivePath, "design-md", { stripScripts: true }),
+      [],
+    );
+    const parsedDesignGemini = parseZip(readFileSync(designMdEntry.geminiArchivePath));
+    assert.deepEqual(
+      parsedDesignGemini.map((e) => e.name),
+      ["SKILL.md"],
+    );
+    assert.equal(
+      parsedDesignGemini[0]?.data.toString("utf8"),
+      readFileSync(path.join("skills", "design-md", "SKILL.md"), "utf8"),
+    );
 
     const caseZip = buildSkillArchive(
       ".",
@@ -360,6 +381,29 @@ describe("validate-plugin and build-dist", () => {
       ]),
     );
     assert.deepEqual(validateSkillArchive(goodDirLinkZip, "alpha"), []);
+    assert.ok(
+      validateSkillArchive(goodDirLinkZip, "alpha", { stripScripts: true }).some((e) =>
+        e.includes("scripts entry forbidden in stripped Gemini package"),
+      ),
+    );
+
+    const strippedWithBadAsset = path.join(tmp, "stripped-bad-asset.zip");
+    writeFileSync(
+      strippedWithBadAsset,
+      createZip([
+        {
+          name: "SKILL.md",
+          data: Buffer.from(
+            "---\nname: alpha\ndescription: ok\n---\nRun [tool](scripts/run.mjs) and [doc](assets/missing.md).\n",
+          ),
+        },
+      ]),
+    );
+    const strippedErrs = validateSkillArchive(strippedWithBadAsset, "alpha", {
+      stripScripts: true,
+    });
+    assert.equal(strippedErrs.length, 1);
+    assert.ok(strippedErrs[0]?.includes("links missing file 'assets/missing.md'"));
 
     const badMissingRoot = path.join(tmp, "bad-missing-root.zip");
     writeFileSync(
@@ -407,6 +451,7 @@ describe("validate-plugin and build-dist", () => {
     };
     mkdirSync(path.join(repo, "skills", "alpha", "assets"), { recursive: true });
     mkdirSync(path.join(repo, "skills", "beta", "assets"), { recursive: true });
+    mkdirSync(path.join(repo, "skills", "beta", "scripts"), { recursive: true });
     writeFileSync(
       path.join(repo, "skills", "alpha", "SKILL.md"),
       "---\nname: alpha\ndescription: Alpha v1.\n---\n# Alpha\n",
@@ -415,21 +460,26 @@ describe("validate-plugin and build-dist", () => {
     writeFileSync(path.join(repo, "skills", "alpha", "assets", "moved.md"), movableContent);
     writeFileSync(
       path.join(repo, "skills", "beta", "SKILL.md"),
-      "---\nname: beta\ndescription: Beta v1.\n---\n# Beta\n",
+      "---\nname: beta\ndescription: Beta v1.\n---\nRun [tool](scripts/tool.mjs).\n",
     );
+    writeFileSync(path.join(repo, "skills", "beta", "scripts", "tool.mjs"), "console.log('ok');\n");
     writeFileSync(
       path.join(repo, "README.md"),
       [
-        "| Skill | Latest |",
-        "| :--- | :--- |",
-        "| `alpha` | <!-- skill-download:alpha --> [alpha.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/alpha.zip) |",
-        "| `beta` | <!-- skill-download:beta --> [beta.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/beta.zip) |",
+        "| Skill | Standard | Gemini |",
+        "| :--- | :--- | :--- |",
+        "| `alpha` | <!-- skill-download:alpha --> [alpha.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/alpha.zip) | <!-- skill-download-gemini:alpha --> [alpha.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/alpha.zip) |",
+        "| `beta` | <!-- skill-download:beta --> [beta.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/beta.zip) | <!-- skill-download-gemini:beta --> [beta-gemini.zip (v0.1.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.1.0/beta-gemini.zip) |",
         "",
       ].join("\n"),
     );
     writeFileSync(
       path.join(repo, "README.zh-CN.md"),
-      "| `alpha` | <!-- skill-download:alpha --> *(old)* |\n| `beta` | <!-- skill-download:beta --> *(old)* |\n",
+      [
+        "| `alpha` | <!-- skill-download:alpha --> *(old)* | <!-- skill-download-gemini:alpha --> *(old)* |",
+        "| `beta` | <!-- skill-download:beta --> *(old)* | <!-- skill-download-gemini:beta --> *(old)* |",
+        "",
+      ].join("\n"),
     );
 
     execFileSync("git", ["init", "--template="], { cwd: repo, env: gitEnv, stdio: "ignore" });
@@ -480,6 +530,19 @@ describe("validate-plugin and build-dist", () => {
     assert.ok(
       updatedReadme.includes(
         "[beta.zip (v0.2.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.2.0/beta.zip)",
+      ),
+    );
+    assert.ok(
+      updatedReadme.includes(
+        "[beta-gemini.zip (v0.2.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.2.0/beta-gemini.zip)",
+      ),
+    );
+    // Script-free alpha sets alpha.zip in BOTH standard and Gemini markers
+    syncSkillReleaseLinks(repo, "0.2.0", ["alpha"]);
+    const afterAlphaSync = readFileSync(path.join(repo, "README.md"), "utf8");
+    assert.ok(
+      afterAlphaSync.includes(
+        "<!-- skill-download-gemini:alpha --> [alpha.zip (v0.2.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.2.0/alpha.zip)",
       ),
     );
 
@@ -579,7 +642,7 @@ describe("validate-plugin and build-dist", () => {
       path.join(repo, "skills", "gamma", "SKILL.md"),
       "---\nname: gamma\ndescription: Gamma v1.\n---\n# Gamma\n",
     );
-    const readmeWithGamma = `${updatedReadme}| \`gamma\` | <!-- skill-download:gamma --> *(pending)* |\n`;
+    const readmeWithGamma = `${updatedReadme}| \`gamma\` | <!-- skill-download:gamma --> *(pending)* | <!-- skill-download-gemini:gamma --> *(pending)* |\n`;
     writeFileSync(path.join(repo, "README.md"), readmeWithGamma);
     assert.throws(
       () => syncSkillReleaseLinks(repo, "0.3.0", ["beta", "gamma"]),
