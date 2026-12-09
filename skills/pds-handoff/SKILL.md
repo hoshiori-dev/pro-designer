@@ -16,7 +16,8 @@ Translate an approved `/_visual_prototypes/` view into a specification-only hand
    ```bash
    node scripts/capture-and-verify.mjs capture \
      --url <local-prototype-url> \
-     --handoff-dir <project-root>/.pro-designer/handoff/<view-name>
+     --handoff-dir <project-root>/.pro-designer/handoff/<view-name> \
+     --project <project-root>
    ```
 
    (If Playwright Chromium is unavailable, capture or save `snapshots/*.png` manually and proceed to verification.)

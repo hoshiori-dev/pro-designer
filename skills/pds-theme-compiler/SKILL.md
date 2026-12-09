@@ -23,7 +23,8 @@ Package converged aesthetics into a portable Theme Skill where Google Labs `DESI
    ```bash
    node scripts/render-palette-card.mjs \
      --palette <abs-theme-skill-dir>/tokens/palette.json \
-     --out <abs-theme-skill-dir>/visuals/palette-spec.png
+     --out <abs-theme-skill-dir>/visuals/palette-spec.png \
+     --project <project-root>
    ```
 4. Enrich `<theme-skill-dir>/DESIGN.md` canonical sections (`## Typography`, `## Layout`, `## Elevation & Depth`, `## Shapes`, `## Motion & Micro-interaction`, `## Do's and Don'ts`) by moving concrete explored rules/metrics from workspace decisions into their matching sections instead of keeping generic placeholder text, while preserving the YAML frontmatter, `@`-references, area-weight table, and APCA/WCAG matrix.
 5. **Slim router `<theme-skill-dir>/SKILL.md` (`< 120` lines):** do not duplicate token tables or long rules already inside `DESIGN.md`. Include only:

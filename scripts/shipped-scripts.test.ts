@@ -1756,12 +1756,88 @@ describe("shipped runtime scripts", () => {
       }
       const joinedCmds = skillMd.replace(/\\\r?\n\s*/g, " ");
       const bareRelArgRe =
-        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
+        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--dir|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
       assert.equal(
         bareRelArgRe.test(joinedCmds),
         false,
         `skills/${entry.name}/SKILL.md must pass absolute project/workspace paths (not bare relative args) to node scripts/*.mjs`,
       );
+    }
+  });
+
+  it("allows project-scoped file:// URLs and loads project Playwright when browser scripts run from skill root", () => {
+    const scratchBase = path.resolve(".pro-designer");
+    const scratchPreExisted = existsSync(scratchBase);
+    mkdirSync(scratchBase, { recursive: true });
+    const tmp = mkdtempSync(path.join(scratchBase, "skill-cwd-test-"));
+    try {
+      const projectDir = path.join(tmp, "user-app");
+      mkdirSync(path.join(projectDir, "node_modules", "playwright"), { recursive: true });
+      writeFileSync(
+        path.join(projectDir, "package.json"),
+        JSON.stringify({ name: "user-app", private: true }),
+      );
+      writeFileSync(
+        path.join(projectDir, "node_modules", "playwright", "package.json"),
+        JSON.stringify({ name: "playwright", main: "./index.js" }),
+      );
+      writeFileSync(
+        path.join(projectDir, "node_modules", "playwright", "index.js"),
+        'module.exports = { chromium: { async launch() { throw new Error("MOCK_PROJECT_PLAYWRIGHT_LOADED"); } } };\n',
+      );
+      const inProjHtml = path.join(projectDir, "ref.html");
+      writeFileSync(inProjHtml, "<html><body><h1>Ref</h1></body></html>");
+
+      const skillDir = path.resolve("skills/pds-design-distiller");
+
+      // 1. Without --project or .pro-designer --out, file:// outside skillDir & tmpdir is refused
+      assert.throws(
+        () =>
+          execFileSync(
+            "node",
+            ["scripts/distill-reference.mjs", "web", "--url", `file://${inProjHtml}`],
+            {
+              cwd: skillDir,
+              stdio: "pipe",
+            },
+          ),
+        (err: unknown) => {
+          const msg =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return msg.includes("Refusing file:// URL outside workspace or temp dir");
+        },
+      );
+
+      // 2. With --out inside <project>/.pro-designer (or --project), URL check passes and loads project Playwright
+      assert.throws(
+        () =>
+          execFileSync(
+            "node",
+            [
+              "scripts/distill-reference.mjs",
+              "web",
+              "--url",
+              `file://${inProjHtml}`,
+              "--out",
+              path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+            ],
+            { cwd: skillDir, stdio: "pipe" },
+          ),
+        (err: unknown) => {
+          const msg =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
+        },
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+      if (!scratchPreExisted) {
+        rmSync(scratchBase, { recursive: true, force: true });
+      }
     }
   });
 });

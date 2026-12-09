@@ -18,7 +18,7 @@ Measure objective readability, color-vision deficiency (CVD) separation, and mot
        --palette <project-root>/.pro-designer/workspace/palette.json --medium web
      ```
    - **Motion & caption audit (`motion`, `motion`/`3d`/`web`):** verify flash frequency vs. luminance delta against WCAG 2.3.1 (`<= 3 flashes/s` or `< 0.10` luma delta) and caption reading speed (`<= 15 chars/s`).
-   - **Live DOM audit (`dom`, `web` or `3d` canvas):** when Playwright Chromium is installed, verify live interactive target boxes (`>= 24x24px`) for `web` or `<canvas>` accessible labels for `3d`; skip irrelevant DOM widget checks on static `poster` deliverables. (If Playwright Chromium is unavailable, mark `dom` as unverified rather than guessing contrast from source text.)
+   - **Live DOM audit (`dom`, `web` or `3d` canvas):** when Playwright Chromium is installed, pass `--project <project-root>` to `node scripts/a11y-audit.mjs dom` to verify live interactive target boxes (`>= 24x24px`) for `web` or `<canvas>` accessible labels for `3d`; skip irrelevant DOM widget checks on static `poster` deliverables. (If Playwright Chromium is unavailable, mark `dom` as unverified rather than guessing contrast from source text.)
 2. **Present objective findings + numeric remediation options:** never auto-rewrite colors or layouts during an audit. For each finding, list measured values alongside 2–3 concrete options (e.g., adjust `L`, apply large-text threshold, add non-color stroke/shape cues, or mark decorative exemption) and wait for the designer's decision.
 
 Done when: applicable `a11y-audit.mjs` checks have executed, every finding reports measured numbers plus explicit remediation options, and no unapproved visual edit was applied.

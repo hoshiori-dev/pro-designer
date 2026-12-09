@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import dns from "node:dns/promises";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HELP_TEXT = `Usage:
   node a11y-audit.mjs palette --palette <palette.json> [--medium web|poster|motion|3d]
   node a11y-audit.mjs motion --flashes-per-sec <num> --luma-delta <num> [--caption-chars <num> --caption-sec <num>]
-  node a11y-audit.mjs dom --url <local-url> [--medium web|poster|motion|3d]
+  node a11y-audit.mjs dom --url <local-url> [--medium web|poster|motion|3d] [--project <dir>]
 
 Objective perceptual and accessibility audit across web, poster, motion, and 3d media:
 APCA/WCAG matrices, CVD color-confusion simulation, photosensitive flash checks, and live DOM audits.
@@ -18,6 +18,21 @@ APCA/WCAG matrices, CVD color-confusion simulation, photosensitive flash checks,
 Example:
   node a11y-audit.mjs palette --palette .pro-designer/workspace/palette.json --medium web
 `;
+
+function resolveExplicitProjectRoot(projectArg) {
+  if (!projectArg) return null;
+  const abs = path.resolve(projectArg);
+  let st;
+  try {
+    st = statSync(abs);
+  } catch {
+    throw new Error(`Project directory does not exist: ${abs}`);
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`Project path is not a directory: ${abs}`);
+  }
+  return realpathSync(abs);
+}
 
 const CVD_MATRICES = {
   protanopia: [
@@ -418,7 +433,7 @@ function runMotionAudit(flags) {
   if (failed) process.exit(1);
 }
 
-async function loadPlaywright() {
+async function loadPlaywright(projectRoot = null) {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
   const tryReq = async (base) => {
     try {
@@ -451,6 +466,10 @@ async function loadPlaywright() {
     if (hit) return hit;
   }
   if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    if (projectRoot) {
+      const projHit = await tryReq(path.join(projectRoot, "package.json"));
+      if (projHit) return projHit;
+    }
     const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
     if (cwdHit) return cwdHit;
   }
@@ -585,7 +604,7 @@ function getLoopbackPort(rawUrl) {
 
 async function validateBrowserRequestUrl(
   rawUrl,
-  { allowedLoopbackPort = null, allowFile = false } = {},
+  { allowedLoopbackPort = null, allowFile = false, projectRoot = null } = {},
 ) {
   let u;
   try {
@@ -607,6 +626,7 @@ async function validateBrowserRequestUrl(
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -653,7 +673,7 @@ async function validateBrowserRequestUrl(
   return rawUrl;
 }
 
-async function validateAuditUrl(rawUrl) {
+async function validateAuditUrl(rawUrl, projectRoot = null) {
   let u;
   try {
     u = new URL(rawUrl);
@@ -671,6 +691,7 @@ async function validateAuditUrl(rawUrl) {
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -712,9 +733,10 @@ async function runDomAudit(flags) {
     process.stderr.write("Usage error: dom requires --url <local-url>.\n");
     process.exit(2);
   }
-  await validateAuditUrl(url);
+  const projectRoot = resolveExplicitProjectRoot(flags.project);
+  await validateAuditUrl(url, projectRoot);
 
-  const playwright = await loadPlaywright();
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     process.stderr.write(
       "Playwright is not installed in this environment. Install playwright + Chromium (`npx playwright install chromium`) to run live DOM audits.\n",
@@ -737,7 +759,7 @@ async function runDomAudit(flags) {
       await context.route("**/*", async (route) => {
         const reqUrl = route.request().url();
         try {
-          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile });
+          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile, projectRoot });
           if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
             await route.continue();
             return;
@@ -940,7 +962,7 @@ async function main() {
   const allowedByCmd = {
     palette: new Set(["palette", "medium"]),
     motion: new Set(["flashes-per-sec", "luma-delta", "caption-chars", "caption-sec"]),
-    dom: new Set(["url", "medium"]),
+    dom: new Set(["url", "medium", "project"]),
   };
   const allowed = cmd ? allowedByCmd[cmd] : undefined;
   if (!cmd || !allowed || positional.length > 1) {
