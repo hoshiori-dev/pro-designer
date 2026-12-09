@@ -1757,7 +1757,7 @@ describe("shipped runtime scripts", () => {
       }
       const joinedCmds = skillMd.replace(/\\\r?\n\s*/g, " ");
       const bareRelArgRe =
-        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
+        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--dir|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
       assert.equal(
         bareRelArgRe.test(joinedCmds),
         false,
@@ -1777,7 +1777,14 @@ describe("shipped runtime scripts", () => {
     mkdirSync(pluginDataDir, { recursive: true });
     mkdirSync(outsideDir, { recursive: true });
 
-    const baseEnv = { ...process.env, XDG_CONFIG_HOME: xdgDir, PLUGIN_DATA: pluginDataDir };
+    const baseEnv = {
+      ...process.env,
+      XDG_CONFIG_HOME: xdgDir,
+      PLUGIN_DATA: pluginDataDir,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TEMPLATE_DIR: "",
+    };
     const script = "skills/pds-workspace/scripts/resolve-workspace.mjs";
 
     // 1. Unset baseline
@@ -1940,7 +1947,11 @@ describe("shipped runtime scripts", () => {
     assert.equal(inRepoResolved.discovered.prototypes.skippedExternal, true);
 
     // 3. Read-only Git ignore detection without mutating .gitignore (including before .pro-designer/ exists)
-    execFileSync("git", ["init"], { cwd: projectDir, stdio: "ignore" });
+    execFileSync("git", ["init", "--template="], {
+      cwd: projectDir,
+      env: baseEnv,
+      stdio: "ignore",
+    });
     const gitUnignored = JSON.parse(
       execFileSync("node", [script, "resolve", "--project", projectDir], {
         encoding: "utf8",
@@ -1969,7 +1980,11 @@ describe("shipped runtime scripts", () => {
     // Verify .pro-designer/ in .gitignore reports proDesignerIgnored: true even before .pro-designer/ exists
     const freshGitRepo = path.join(tmp, "fresh-git");
     mkdirSync(freshGitRepo, { recursive: true });
-    execFileSync("git", ["init"], { cwd: freshGitRepo, stdio: "ignore" });
+    execFileSync("git", ["init", "--template="], {
+      cwd: freshGitRepo,
+      env: baseEnv,
+      stdio: "ignore",
+    });
     writeFileSync(path.join(freshGitRepo, ".gitignore"), ".pro-designer/\n");
     const preExistGit = JSON.parse(
       execFileSync("node", [script, "resolve", "--project", freshGitRepo], {
@@ -2078,5 +2093,238 @@ describe("shipped runtime scripts", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 2,
     );
+
+    // 5. $PLUGIN_DATA fallback loads when XDG config is absent
+    const xdgEmpty = path.join(tmp, "xdg-empty");
+    mkdirSync(xdgEmpty, { recursive: true });
+    const pluginFallback = JSON.parse(
+      execFileSync("node", [script, "resolve", "--project", freshGitRepo], {
+        encoding: "utf8",
+        env: { ...baseEnv, XDG_CONFIG_HOME: xdgEmpty },
+      }),
+    ) as {
+      paths: { themesDir: { source: string; value: string | null } };
+    };
+    assert.equal(pluginFallback.paths.themesDir.source, "global");
+    assert.equal(pluginFallback.paths.themesDir.value, "pd-themes");
+
+    // 6. POSIX symlink/.. escape and src/ physical isolation checks
+    const escapeRepo = path.join(tmp, "escape-repo");
+    mkdirSync(path.join(escapeRepo, "design"), { recursive: true });
+    mkdirSync(path.join(escapeRepo, "src", "prototypes"), { recursive: true });
+    symlinkSync(outsideDir, path.join(escapeRepo, "design", "escape"));
+    symlinkSync("../src", path.join(escapeRepo, "design", "src-alias"));
+    writeFileSync(
+      path.join(escapeRepo, ".pro-designer.json"),
+      JSON.stringify({ prototypesDir: "design/escape/.." }),
+    );
+    const escapedRes = JSON.parse(
+      execFileSync("node", [script, "resolve", "--project", escapeRepo], {
+        encoding: "utf8",
+        env: { ...baseEnv, XDG_CONFIG_HOME: xdgEmpty },
+      }),
+    ) as {
+      paths: {
+        prototypesDir: { withinProject: boolean | null; insideSrc: boolean | null };
+      };
+      discovered: { prototypes: { skippedExternal: boolean } };
+    };
+    assert.equal(escapedRes.paths.prototypesDir.withinProject, false);
+    assert.equal(escapedRes.discovered.prototypes.skippedExternal, true);
+
+    for (const badProto of ["src/prototypes", "design/src-alias/nested"]) {
+      writeFileSync(
+        path.join(escapeRepo, ".pro-designer.json"),
+        JSON.stringify({ prototypesDir: badProto }),
+      );
+      const srcRes = JSON.parse(
+        execFileSync("node", [script, "resolve", "--project", escapeRepo], {
+          encoding: "utf8",
+          env: { ...baseEnv, XDG_CONFIG_HOME: xdgEmpty },
+        }),
+      ) as { paths: { prototypesDir: { insideSrc: boolean | null } } };
+      assert.equal(srcRes.paths.prototypesDir.insideSrc, true);
+    }
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            script,
+            "set",
+            "--project",
+            escapeRepo,
+            "--scope",
+            "project",
+            "--prototypes-dir",
+            "src/prototypes",
+          ],
+          { stdio: "pipe", env: baseEnv },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+
+    // 7. In-repo --config via symlinked parent dir (direct & symlink/.. traversal) is refused
+    writeFileSync(
+      path.join(outsideDir, "sub.json"),
+      JSON.stringify({ themesDir: "design/themes" }),
+    );
+    symlinkSync(outsideDir, path.join(escapeRepo, "configs"));
+    for (const symCfg of ["configs/sub.json", "design/escape/../outside/sub.json"]) {
+      assert.throws(
+        () =>
+          execFileSync("node", [script, "resolve", "--project", escapeRepo, "--config", symCfg], {
+            stdio: "pipe",
+            env: baseEnv,
+          }),
+        (err: unknown) =>
+          typeof err === "object" && err !== null && "status" in err && err.status === 1,
+      );
+    }
+
+    // 8. Repeated set --scope project idempotence & missing flag value before next --flag exits 2
+    for (const themesDir of ["design/themes-v1", "design/themes-v2"]) {
+      const projSet = JSON.parse(
+        execFileSync(
+          "node",
+          [
+            script,
+            "set",
+            "--project",
+            freshGitRepo,
+            "--scope",
+            "project",
+            "--themes-dir",
+            themesDir,
+          ],
+          { encoding: "utf8", env: baseEnv },
+        ),
+      ) as { ok: boolean; scope: string; config: { themesDir?: string } };
+      assert.equal(projSet.ok, true);
+      assert.equal(projSet.scope, "project");
+      assert.equal(projSet.config.themesDir, themesDir);
+    }
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [script, "set", "--project", "--scope", "project", "--themes-dir", "design/themes"],
+          {
+            stdio: "pipe",
+            env: baseEnv,
+          },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 2,
+    );
+
+    // 9. compile-theme.mjs refuses existing symlinked outDir/tokens before writing
+    const themeWs = path.join(escapeRepo, ".pro-designer", "workspace");
+    mkdirSync(themeWs, { recursive: true });
+    copyFileSync("assets/icon.png", path.join(themeWs, "moodboard.png"));
+    execFileSync("node", [
+      "skills/pds-theme-explorer/scripts/palette-engine.mjs",
+      "extract",
+      "--image",
+      path.join(themeWs, "moodboard.png"),
+      "--out",
+      path.join(themeWs, "palette.json"),
+    ]);
+    const symThemeOut = path.join(escapeRepo, "design", "themes", "sym-theme");
+    mkdirSync(symThemeOut, { recursive: true });
+    symlinkSync(outsideDir, path.join(symThemeOut, "tokens"));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            themeWs,
+            "--out",
+            symThemeOut,
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.equal(existsSync(path.join(outsideDir, "palette.json")), false);
+  });
+  it("allows project-scoped file:// URLs and loads project Playwright when browser scripts run from skill root", () => {
+    const scratchBase = path.resolve(".pro-designer");
+    const scratchPreExisted = existsSync(scratchBase);
+    mkdirSync(scratchBase, { recursive: true });
+    const tmp = mkdtempSync(path.join(scratchBase, "skill-cwd-test-"));
+    try {
+      const projectDir = path.join(tmp, "user-app");
+      mkdirSync(path.join(projectDir, "node_modules", "playwright"), { recursive: true });
+      writeFileSync(
+        path.join(projectDir, "package.json"),
+        JSON.stringify({ name: "user-app", private: true }),
+      );
+      writeFileSync(
+        path.join(projectDir, "node_modules", "playwright", "package.json"),
+        JSON.stringify({ name: "playwright", main: "./index.js" }),
+      );
+      writeFileSync(
+        path.join(projectDir, "node_modules", "playwright", "index.js"),
+        'module.exports = { chromium: { async launch() { throw new Error("MOCK_PROJECT_PLAYWRIGHT_LOADED"); } } };\n',
+      );
+      const inProjHtml = path.join(projectDir, "ref.html");
+      writeFileSync(inProjHtml, "<html><body><h1>Ref</h1></body></html>");
+
+      const skillDir = path.resolve("skills/pds-design-distiller");
+
+      // 1. Without --project or .pro-designer --out, file:// outside skillDir & tmpdir is refused
+      assert.throws(
+        () =>
+          execFileSync(
+            "node",
+            ["scripts/distill-reference.mjs", "web", "--url", `file://${inProjHtml}`],
+            {
+              cwd: skillDir,
+              stdio: "pipe",
+            },
+          ),
+        (err: unknown) => {
+          const msg =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return msg.includes("Refusing file:// URL outside workspace or temp dir");
+        },
+      );
+
+      // 2. With --out inside <project>/.pro-designer (or --project), URL check passes and loads project Playwright
+      assert.throws(
+        () =>
+          execFileSync(
+            "node",
+            [
+              "scripts/distill-reference.mjs",
+              "web",
+              "--url",
+              `file://${inProjHtml}`,
+              "--out",
+              path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+            ],
+            { cwd: skillDir, stdio: "pipe" },
+          ),
+        (err: unknown) => {
+          const msg =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
+        },
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+      if (!scratchPreExisted) {
+        rmSync(scratchBase, { recursive: true, force: true });
+      }
+    }
   });
 });

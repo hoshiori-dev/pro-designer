@@ -24,6 +24,7 @@ const MAX_STDOUT_CHARS = 10_000;
 const MAX_DISCOVERED_ITEMS = 20;
 const MAX_PATH_VALUE_CHARS = 1024;
 const MAX_CUSTOM_CONFIGS = 16;
+const MAX_CONFIG_BYTES = 65_536;
 
 const HELP_TEXT = `Usage:
   node resolve-workspace.mjs resolve [--project <dir>] [--config <path>]...
@@ -79,9 +80,68 @@ function resolveWithRealAncestors(targetPath) {
   throw new Error(`Too many symlink hops resolving path: ${targetPath}`);
 }
 
+/**
+ * Resolve a raw user/config path preserving POSIX symlink traversal BEFORE lexical '..' collapse.
+ */
+function resolvePathPreservingSymlinks(rawInput, baseDir) {
+  const expanded = expandHome(rawInput);
+  const absBase = path.resolve(baseDir);
+  const rootPrefix = path.isAbsolute(expanded) ? path.parse(expanded).root : absBase;
+  const relRaw = path.isAbsolute(expanded)
+    ? expanded.slice(path.parse(expanded).root.length)
+    : expanded;
+
+  let parts = relRaw.split(/[\\/]+/).filter(Boolean);
+  let current = rootPrefix;
+  let hops = 0;
+
+  while (parts.length > 0) {
+    const seg = parts.shift();
+    if (seg === ".") continue;
+    if (seg === "..") {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, seg);
+    let lst;
+    try {
+      lst = lstatSync(next);
+    } catch {
+      current = path.resolve(current, seg, ...parts);
+      break;
+    }
+    if (lst.isSymbolicLink()) {
+      if (++hops > 20) {
+        throw new Error(`Too many symlink hops resolving path: ${rawInput}`);
+      }
+      const rawLink = readlinkSync(next);
+      if (path.isAbsolute(rawLink)) {
+        const linkRoot = path.parse(rawLink).root;
+        current = linkRoot;
+        parts = [
+          ...rawLink
+            .slice(linkRoot.length)
+            .split(/[\\/]+/)
+            .filter(Boolean),
+          ...parts,
+        ];
+      } else {
+        parts = [...rawLink.split(/[\\/]+/).filter(Boolean), ...parts];
+      }
+      continue;
+    }
+    current = next;
+  }
+  return resolveWithRealAncestors(current);
+}
+
+function isPathEqualOrInside(baseRealDir, realTarget) {
+  return realTarget === baseRealDir || realTarget.startsWith(`${baseRealDir}${path.sep}`);
+}
+
 function isWithinDirectory(baseRealDir, targetPath) {
   const realTarget = resolveWithRealAncestors(targetPath);
-  return realTarget === baseRealDir || realTarget.startsWith(`${baseRealDir}${path.sep}`);
+  return isPathEqualOrInside(baseRealDir, realTarget);
 }
 
 function assertExistingDirectory(dirPath, label) {
@@ -93,6 +153,25 @@ function assertExistingDirectory(dirPath, label) {
   }
   if (!st.isDirectory()) {
     throw new Error(`${label} is not a directory: ${dirPath}`);
+  }
+}
+
+function assertNoSymlinkSegmentsWithin(baseRealDir, targetPath, label) {
+  const absTarget = path.resolve(targetPath);
+  const rel = path.relative(baseRealDir, absTarget);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return;
+  let cursor = baseRealDir;
+  for (const seg of rel.split(path.sep).filter(Boolean)) {
+    cursor = path.join(cursor, seg);
+    let lst;
+    try {
+      lst = lstatSync(cursor);
+    } catch {
+      return;
+    }
+    if (lst.isSymbolicLink()) {
+      throw new Error(`Refusing symlink segment for ${label}: ${cursor}`);
+    }
   }
 }
 
@@ -167,7 +246,44 @@ function parseConfigObject(rawText, filePath) {
   return out;
 }
 
-function readConfigIfPresent(filePath, scope, required) {
+function isLexicallyInside(baseDir, targetPath) {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot, rawPath = null) {
+  const absTarget = path.resolve(filePath);
+  assertNotSymlink(path.dirname(absTarget), `${scope} config parent directory`);
+  if (scope === "project" || scope === "local") {
+    assertNoSymlinkSegmentsWithin(realProjectRoot, absTarget, `${scope} config`);
+    return;
+  }
+  if (scope === "custom-config" && projectRoot && realProjectRoot) {
+    const lexicallyInProject =
+      isLexicallyInside(realProjectRoot, absTarget) || isLexicallyInside(projectRoot, absTarget);
+    if (lexicallyInProject) {
+      const realCustom = rawPath
+        ? resolvePathPreservingSymlinks(rawPath, realProjectRoot)
+        : resolveWithRealAncestors(absTarget);
+      if (!isPathEqualOrInside(realProjectRoot, realCustom)) {
+        throw new Error(
+          `Refusing in-repo custom config whose parent directory symlinks outside project: ${filePath}`,
+        );
+      }
+      assertNoSymlinkSegmentsWithin(realProjectRoot, absTarget, "custom-config");
+    }
+  }
+}
+
+function readConfigIfPresent(
+  filePath,
+  scope,
+  required,
+  projectRoot = null,
+  realProjectRoot = null,
+  rawPath = null,
+) {
+  assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot, rawPath);
   const exists = assertNotSymlink(filePath, `${scope} config`);
   if (!exists) {
     if (required) {
@@ -178,6 +294,11 @@ function readConfigIfPresent(filePath, scope, required) {
   const stat = lstatSync(filePath);
   if (!stat.isFile()) {
     throw new Error(`Config path is not a regular file: ${filePath}`);
+  }
+  if (stat.size > MAX_CONFIG_BYTES) {
+    throw new Error(
+      `Config file ${filePath} exceeds size limit (${stat.size} > ${MAX_CONFIG_BYTES} bytes).`,
+    );
   }
   const data = parseConfigObject(readFileSync(filePath, "utf8"), filePath);
   return { scope, path: filePath, exists: true, loaded: true, data };
@@ -241,6 +362,10 @@ function isInProjectDirectoryEntry(realProjectRoot, entry, candidate) {
   return entry.isDirectory();
 }
 
+function existsWithinProject(realProjectRoot, filePath) {
+  return isWithinDirectory(realProjectRoot, filePath) && existsSync(filePath);
+}
+
 function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
   const wsPath = path.join(projectRoot, ".pro-designer", "workspace");
   const wsSafe = isWithinDirectory(realProjectRoot, wsPath);
@@ -249,11 +374,14 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
     path: wsPath,
     exists: wsExists,
     skippedExternal: !wsSafe,
-    hasPalette: wsExists && existsSync(path.join(wsPath, "palette.json")),
-    hasMoodboard: wsExists && existsSync(path.join(wsPath, "moodboard.png")),
-    hasDecisions: wsExists && existsSync(path.join(wsPath, "aesthetic-decisions.md")),
-    hasStudio: wsExists && existsSync(path.join(wsPath, "studio.html")),
-    hasWorkbench: wsExists && existsSync(path.join(wsPath, "workbench.html")),
+    hasPalette: wsExists && existsWithinProject(realProjectRoot, path.join(wsPath, "palette.json")),
+    hasMoodboard:
+      wsExists && existsWithinProject(realProjectRoot, path.join(wsPath, "moodboard.png")),
+    hasDecisions:
+      wsExists && existsWithinProject(realProjectRoot, path.join(wsPath, "aesthetic-decisions.md")),
+    hasStudio: wsExists && existsWithinProject(realProjectRoot, path.join(wsPath, "studio.html")),
+    hasWorkbench:
+      wsExists && existsWithinProject(realProjectRoot, path.join(wsPath, "workbench.html")),
   };
 
   const handoffPath = path.join(projectRoot, ".pro-designer", "handoff");
@@ -301,8 +429,11 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
     for (const entry of safeReadDir(rootDir)) {
       const candidate = path.join(rootDir, entry.name);
       if (!isInProjectDirectoryEntry(realProjectRoot, entry, candidate)) continue;
-      const hasDesignMd = existsSync(path.join(candidate, "DESIGN.md"));
-      const hasPalette = existsSync(path.join(candidate, "tokens", "palette.json"));
+      const hasDesignMd = existsWithinProject(realProjectRoot, path.join(candidate, "DESIGN.md"));
+      const hasPalette = existsWithinProject(
+        realProjectRoot,
+        path.join(candidate, "tokens", "palette.json"),
+      );
       if (!hasDesignMd && !hasPalette) continue;
       const key = resolveWithRealAncestors(candidate);
       if (seenThemes.has(key)) continue;
@@ -340,8 +471,13 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
       const candidate = path.join(rootDir, entry.name);
       if (!isInProjectDirectoryEntry(realProjectRoot, entry, candidate)) continue;
       const casesSubdir = path.join(candidate, "cases");
-      if (!isWithinDirectory(realProjectRoot, casesSubdir) || !existsSync(casesSubdir)) continue;
-      const mdFiles = safeReadDir(casesSubdir).filter((f) => f.isFile() && f.name.endsWith(".md"));
+      if (!existsWithinProject(realProjectRoot, casesSubdir)) continue;
+      const mdFiles = safeReadDir(casesSubdir).filter(
+        (f) =>
+          f.isFile() &&
+          f.name.endsWith(".md") &&
+          isWithinDirectory(realProjectRoot, path.join(casesSubdir, f.name)),
+      );
       if (mdFiles.length === 0) continue;
       const key = resolveWithRealAncestors(candidate);
       if (seenCases.has(key)) continue;
@@ -449,6 +585,15 @@ function fitStdoutBudget(payload) {
   return json;
 }
 
+function takeFlagValue(args, idx, flag) {
+  const val = args[idx];
+  if (!val || val.startsWith("--")) {
+    process.stderr.write(`Usage error: ${flag} requires a value.\n`);
+    process.exit(2);
+  }
+  return val;
+}
+
 function runResolve(args) {
   let projectArg = ".";
   const customConfigs = [];
@@ -456,8 +601,8 @@ function runResolve(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--project") {
-      const val = args[++i];
-      if (!val || val.length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--project");
+      if (val.length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --project requires a directory path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -465,8 +610,8 @@ function runResolve(args) {
       }
       projectArg = val;
     } else if (arg === "--config") {
-      const val = args[++i];
-      if (!val || val.length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--config");
+      if (val.length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --config requires a file path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -488,6 +633,7 @@ function runResolve(args) {
   const projectRoot = resolveUserPath(projectArg, process.cwd());
   assertExistingDirectory(projectRoot, "Project directory");
   const realProjectRoot = realpathSync(projectRoot);
+  const realSrcDir = resolvePathPreservingSymlinks("src", realProjectRoot);
 
   // Ordered lowest -> highest precedence ($PLUGIN_DATA only when XDG config is absent)
   const layers = [];
@@ -511,12 +657,12 @@ function runResolve(args) {
     required: false,
   });
   layers.push({
-    path: path.join(projectRoot, ".pro-designer.json"),
+    path: path.join(realProjectRoot, ".pro-designer.json"),
     scope: "project",
     source: "project",
     required: false,
   });
-  const localDir = path.join(projectRoot, ".pro-designer");
+  const localDir = path.join(realProjectRoot, ".pro-designer");
   assertNotSymlink(localDir, ".pro-designer directory");
   layers.push({
     path: path.join(localDir, "config.json"),
@@ -526,7 +672,8 @@ function runResolve(args) {
   });
   for (const custom of customConfigs) {
     layers.push({
-      path: resolveUserPath(custom, projectRoot),
+      path: resolveUserPath(custom, realProjectRoot),
+      rawPath: custom,
       scope: "custom-config",
       source: "custom-config",
       required: true,
@@ -536,7 +683,14 @@ function runResolve(args) {
   const configFiles = [];
   const merged = {};
   for (const layer of layers) {
-    const info = readConfigIfPresent(layer.path, layer.scope, layer.required);
+    const info = readConfigIfPresent(
+      layer.path,
+      layer.scope,
+      layer.required,
+      projectRoot,
+      realProjectRoot,
+      layer.rawPath ?? null,
+    );
     configFiles.push({
       scope: info.scope,
       path: info.path,
@@ -554,15 +708,22 @@ function runResolve(args) {
   for (const key of ALLOWED_KEYS) {
     const entry = merged[key];
     if (!entry) {
-      paths[key] = { value: null, resolved: null, source: "unset", withinProject: null };
+      paths[key] =
+        key === "prototypesDir"
+          ? { value: null, resolved: null, source: "unset", withinProject: null, insideSrc: null }
+          : { value: null, resolved: null, source: "unset", withinProject: null };
     } else {
-      const resolved = resolveUserPath(entry.value, projectRoot);
-      paths[key] = {
+      const resolved = resolvePathPreservingSymlinks(entry.value, realProjectRoot);
+      const baseEntry = {
         value: entry.value,
         resolved,
         source: entry.source,
-        withinProject: isWithinDirectory(realProjectRoot, resolved),
+        withinProject: isPathEqualOrInside(realProjectRoot, resolved),
       };
+      if (key === "prototypesDir") {
+        baseEntry.insideSrc = isPathEqualOrInside(realSrcDir, resolved);
+      }
+      paths[key] = baseEntry;
     }
   }
 
@@ -587,8 +748,8 @@ function runSet(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--project") {
-      const val = args[++i];
-      if (!val || val.length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--project");
+      if (val.length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --project requires a directory path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -597,15 +758,15 @@ function runSet(args) {
       projectArg = val;
       projectExplicit = true;
     } else if (arg === "--scope") {
-      const val = args[++i];
-      if (!val || !["project", "local", "global"].includes(val)) {
+      const val = takeFlagValue(args, ++i, "--scope");
+      if (!["project", "local", "global"].includes(val)) {
         process.stderr.write("Usage error: --scope must be one of: project, local, global.\n");
         process.exit(2);
       }
       scope = val;
     } else if (arg === "--config") {
-      const val = args[++i];
-      if (!val || val.length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--config");
+      if (val.length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --config requires a file path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -613,8 +774,8 @@ function runSet(args) {
       }
       customConfig = val;
     } else if (arg === "--themes-dir") {
-      const val = args[++i];
-      if (!val || val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--themes-dir");
+      if (val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --themes-dir requires a non-empty path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -622,8 +783,8 @@ function runSet(args) {
       }
       updates.themesDir = val.trim();
     } else if (arg === "--cases-dir") {
-      const val = args[++i];
-      if (!val || val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--cases-dir");
+      if (val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --cases-dir requires a non-empty path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -631,8 +792,8 @@ function runSet(args) {
       }
       updates.casesDir = val.trim();
     } else if (arg === "--prototypes-dir") {
-      const val = args[++i];
-      if (!val || val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
+      const val = takeFlagValue(args, ++i, "--prototypes-dir");
+      if (val.trim().length === 0 || val.trim().length > MAX_PATH_VALUE_CHARS) {
         process.stderr.write(
           `Usage error: --prototypes-dir requires a non-empty path (<= ${MAX_PATH_VALUE_CHARS} chars).\n`,
         );
@@ -640,11 +801,7 @@ function runSet(args) {
       }
       updates.prototypesDir = val.trim();
     } else if (arg === "--unset") {
-      const val = args[++i];
-      if (!val) {
-        process.stderr.write("Usage error: --unset requires a comma-separated key list.\n");
-        process.exit(2);
-      }
+      const val = takeFlagValue(args, ++i, "--unset");
       for (const k of val
         .split(",")
         .map((s) => s.trim())
@@ -675,20 +832,36 @@ function runSet(args) {
   }
 
   const projectRoot = resolveUserPath(projectArg, process.cwd());
-  if (scope === "project" || scope === "local" || projectExplicit) {
-    assertExistingDirectory(projectRoot, "Project directory");
+  let realProjectRoot = null;
+  if (scope === "project" || scope === "local" || projectExplicit || existsSync(projectRoot)) {
+    if (scope === "project" || scope === "local" || projectExplicit) {
+      assertExistingDirectory(projectRoot, "Project directory");
+      realProjectRoot = realpathSync(projectRoot);
+    } else if (statSync(projectRoot).isDirectory()) {
+      realProjectRoot = realpathSync(projectRoot);
+    }
+  }
+
+  if (updates.prototypesDir && realProjectRoot) {
+    const realSrcDir = resolvePathPreservingSymlinks("src", realProjectRoot);
+    const resolvedProto = resolvePathPreservingSymlinks(updates.prototypesDir, realProjectRoot);
+    if (isPathEqualOrInside(realSrcDir, resolvedProto)) {
+      throw new Error(
+        `Refusing --prototypes-dir inside production src/: visual prototypes must be isolated outside src/ (e.g. design/prototypes).`,
+      );
+    }
   }
 
   let targetPath;
   let effectiveScope;
   if (customConfig) {
-    targetPath = resolveUserPath(customConfig, projectRoot);
+    targetPath = resolveUserPath(customConfig, realProjectRoot ?? projectRoot);
     effectiveScope = "custom-config";
   } else if (scope === "project") {
-    targetPath = path.join(projectRoot, ".pro-designer.json");
+    targetPath = path.join(realProjectRoot, ".pro-designer.json");
     effectiveScope = "project";
   } else if (scope === "local") {
-    const localDir = path.join(projectRoot, ".pro-designer");
+    const localDir = path.join(realProjectRoot, ".pro-designer");
     assertNotSymlink(localDir, ".pro-designer directory");
     targetPath = path.join(localDir, "config.json");
     effectiveScope = "local";
@@ -697,7 +870,14 @@ function runSet(args) {
     effectiveScope = "global";
   }
 
-  const existingInfo = readConfigIfPresent(targetPath, effectiveScope, false);
+  const existingInfo = readConfigIfPresent(
+    targetPath,
+    effectiveScope,
+    false,
+    projectRoot,
+    realProjectRoot,
+    customConfig ?? null,
+  );
   const nextConfig = { ...existingInfo.data };
   for (const key of unsets) {
     delete nextConfig[key];

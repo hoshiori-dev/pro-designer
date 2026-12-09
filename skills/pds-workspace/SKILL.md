@@ -26,6 +26,7 @@ Keep temporary design scratchpads separate from long-lived design contracts and 
    Pass `--config <abs-config-path>` (repeatable) whenever the designer or project instructions specify an additional config file.
 2. **Respect `unset` and `withinProject` guards:**
    - When a target key (`themesDir`, `casesDir`, `prototypesDir`) reports `source: "unset"` and no path was supplied in conversation, ask the designer where to store it before writing (recommending `design/prototypes` outside `src/` for visual prototypes).
+   - If `paths.prototypesDir.insideSrc` is `true`, refuse writing prototypes inside production `src/` and ask for a non-`src/` location (e.g. `design/prototypes`).
    - If `withinProject` is `false` and the designer did not explicitly name that path in the current request, confirm explicitly before reading or writing outside the project root (out-of-project paths are not auto-scanned during `resolve`).
 3. **Persist preferences only on request:** save approved paths to team-shared `.pro-designer.json` (`--scope project`), repo-local untracked `.pro-designer/config.json` (`--scope local`), user-global `~/.config/pro-designer/config.json` (`--scope global`), or a custom `--config <path>`:
    ```bash

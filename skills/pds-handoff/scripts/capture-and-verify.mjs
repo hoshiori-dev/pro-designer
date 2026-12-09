@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import dns from "node:dns/promises";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HELP_TEXT = `Usage:
   node capture-and-verify.mjs verify --handoff-dir <dir>
-  node capture-and-verify.mjs capture --url <local-url> --handoff-dir <dir> [--viewports desktop,mobile]
+  node capture-and-verify.mjs capture --url <local-url> --handoff-dir <dir> [--viewports desktop,mobile] [--project <dir>]
 
 Capture multi-viewport prototype snapshots via Playwright Chromium and verify that
 HANDOFF.md contains all 5 required sections with zero >3-line HTML/JSX/Vue/Svelte template blocks.
@@ -17,6 +17,34 @@ HANDOFF.md contains all 5 required sections with zero >3-line HTML/JSX/Vue/Svelt
 Example:
   node capture-and-verify.mjs verify --handoff-dir .pro-designer/handoff/dashboard
 `;
+
+function resolveExplicitProjectRoot(projectArg) {
+  if (!projectArg) return null;
+  const abs = path.resolve(projectArg);
+  let st;
+  try {
+    st = statSync(abs);
+  } catch {
+    throw new Error(`Project directory does not exist: ${abs}`);
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`Project path is not a directory: ${abs}`);
+  }
+  return realpathSync(abs);
+}
+
+function inferProjectRootFromPath(rawPath) {
+  if (!rawPath) return null;
+  const segs = path.resolve(rawPath).split(path.sep);
+  const idx = segs.lastIndexOf(".pro-designer");
+  if (idx <= 0) return null;
+  const candidate = segs.slice(0, idx).join(path.sep) || path.sep;
+  try {
+    return statSync(candidate).isDirectory() ? realpathSync(candidate) : null;
+  } catch {
+    return null;
+  }
+}
 
 const REQUIRED_SECTIONS = [
   "Visual Truth Snapshots",
@@ -142,7 +170,7 @@ function verifyHandoffDir(handoffDir) {
   return errors;
 }
 
-async function loadPlaywright() {
+async function loadPlaywright(projectRoot = null) {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
   const tryReq = async (base) => {
     try {
@@ -175,6 +203,10 @@ async function loadPlaywright() {
     if (hit) return hit;
   }
   if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    if (projectRoot) {
+      const projHit = await tryReq(path.join(projectRoot, "package.json"));
+      if (projHit) return projHit;
+    }
     const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
     if (cwdHit) return cwdHit;
   }
@@ -309,7 +341,7 @@ function getLoopbackPort(rawUrl) {
 
 async function validateBrowserRequestUrl(
   rawUrl,
-  { allowedLoopbackPort = null, allowFile = false } = {},
+  { allowedLoopbackPort = null, allowFile = false, projectRoot = null } = {},
 ) {
   let u;
   try {
@@ -331,6 +363,7 @@ async function validateBrowserRequestUrl(
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -377,7 +410,7 @@ async function validateBrowserRequestUrl(
   return rawUrl;
 }
 
-async function validateCaptureUrl(rawUrl) {
+async function validateCaptureUrl(rawUrl, projectRoot = null) {
   let u;
   try {
     u = new URL(rawUrl);
@@ -395,6 +428,7 @@ async function validateCaptureUrl(rawUrl) {
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -425,9 +459,9 @@ async function validateCaptureUrl(rawUrl) {
   return rawUrl;
 }
 
-async function captureSnapshots(url, handoffDir, viewportList) {
-  await validateCaptureUrl(url);
-  const playwright = await loadPlaywright();
+async function captureSnapshots(url, handoffDir, viewportList, projectRoot = null) {
+  await validateCaptureUrl(url, projectRoot);
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     process.stderr.write(
       "Playwright is not installed in this environment. Install playwright + Chromium (`npx playwright install chromium`) before running capture.\n",
@@ -461,7 +495,11 @@ async function captureSnapshots(url, handoffDir, viewportList) {
         await context.route("**/*", async (route) => {
           const reqUrl = route.request().url();
           try {
-            await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile });
+            await validateBrowserRequestUrl(reqUrl, {
+              allowedLoopbackPort,
+              allowFile,
+              projectRoot,
+            });
             if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
               await route.continue();
               return;
@@ -539,6 +577,7 @@ async function main() {
   let cmd;
   let handoffDir;
   let url;
+  let projectArg;
   let viewports = ["desktop", "mobile"];
   let viewportsExplicit = false;
 
@@ -562,6 +601,8 @@ async function main() {
       handoffDir = takeValue(arg, ++i);
     } else if (arg === "--url") {
       url = takeValue(arg, ++i);
+    } else if (arg === "--project") {
+      projectArg = takeValue(arg, ++i);
     } else if (arg === "--viewports") {
       const raw = takeValue(arg, ++i);
       viewportsExplicit = true;
@@ -582,7 +623,7 @@ async function main() {
     process.exit(2);
   }
 
-  if (cmd === "verify" && (url !== undefined || viewportsExplicit)) {
+  if (cmd === "verify" && (url !== undefined || viewportsExplicit || projectArg !== undefined)) {
     process.stderr.write("Usage error: 'verify' only accepts --handoff-dir <dir>.\n");
     process.exit(2);
   }
@@ -600,7 +641,9 @@ async function main() {
       process.stderr.write("Usage error: capture requires --url <local-url>.\n");
       process.exit(2);
     }
-    const captured = await captureSnapshots(url, resolvedHandoff, viewports);
+    const projectRoot =
+      resolveExplicitProjectRoot(projectArg) ?? inferProjectRootFromPath(resolvedHandoff);
+    const captured = await captureSnapshots(url, resolvedHandoff, viewports, projectRoot);
     const errors = existsSync(path.join(resolvedHandoff, "HANDOFF.md"))
       ? verifyHandoffDir(resolvedHandoff)
       : [];
