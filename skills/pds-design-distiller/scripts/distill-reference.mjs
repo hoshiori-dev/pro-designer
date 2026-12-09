@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 
 const HELP_TEXT = `Usage:
-  node distill-reference.mjs image --input <img1>[,<img2>...] [--out <telemetry.json>]
+  node distill-reference.mjs image --input <img1>[,<img2>...] [--out <telemetry.json>] [--project <dir>]
   node distill-reference.mjs web --url <local-or-public-url> [--out <telemetry.json>] [--project <dir>]
   node distill-reference.mjs seed-workspace --telemetry <telemetry.json> --workspace <dir> [--primary-index 0] [--hue-shift <deg>] [--flip-polarity] [--polarity single|dual]
 
@@ -608,10 +608,10 @@ function decodePngPixels(filePath) {
   return { width, height, pixels };
 }
 
-async function decodeImagePixels(filePath) {
+async function decodeImagePixels(filePath, projectRoot = null) {
   const ext = path.extname(filePath).toLowerCase();
   if (ext === ".png") return decodePngPixels(filePath);
-  const playwright = await loadPlaywright();
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     throw new Error(
       `Cannot decode non-PNG image '${filePath}' without Playwright Chromium. Convert to 8-bit PNG or install playwright.`,
@@ -777,8 +777,8 @@ function summarizeColorSamples(bgSamples, fgSamples = bgSamples) {
   };
 }
 
-async function analyzeImageFile(filePath) {
-  const decoded = await decodeImagePixels(filePath);
+async function analyzeImageFile(filePath, projectRoot = null) {
+  const decoded = await decodeImagePixels(filePath, projectRoot);
   const sw = decoded.sampleWidth ?? decoded.width;
   const sh = decoded.sampleHeight ?? decoded.height;
   const px = decoded.pixels;
@@ -1322,7 +1322,7 @@ function parseArgs(argv) {
 async function main() {
   const { cmd, flags } = parseArgs(process.argv.slice(2));
   const allowed = {
-    image: new Set(["input", "out"]),
+    image: new Set(["input", "out", "project"]),
     web: new Set(["url", "out", "project"]),
     "seed-workspace": new Set([
       "telemetry",
@@ -1365,13 +1365,15 @@ async function main() {
       }
     }
     const refs = [];
-    for (const p of inputs) {
-      try {
-        refs.push(await analyzeImageFile(path.resolve(p)));
-      } catch (err) {
-        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-        process.exit(1);
+    try {
+      const projectRoot =
+        resolveExplicitProjectRoot(flags.project) ?? inferProjectRootFromPath(flags.out);
+      for (const p of inputs) {
+        refs.push(await analyzeImageFile(path.resolve(p), projectRoot));
       }
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
     }
     const pols = [...new Set(refs.map((r) => r.polarity))];
     const chromas = refs.map((r) => r.p90Chroma);

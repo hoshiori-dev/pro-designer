@@ -2253,65 +2253,91 @@ describe("shipped runtime scripts", () => {
     assert.equal(existsSync(path.join(outsideDir, "palette.json")), false);
   });
   it("allows project-scoped file:// URLs and loads project Playwright when browser scripts run from skill root", () => {
-    const scratchBase = path.resolve(".pro-designer");
-    const scratchPreExisted = existsSync(scratchBase);
-    mkdirSync(scratchBase, { recursive: true });
-    const tmp = mkdtempSync(path.join(scratchBase, "skill-cwd-test-"));
-    try {
-      const projectDir = path.join(tmp, "user-app");
-      mkdirSync(path.join(projectDir, "node_modules", "playwright"), { recursive: true });
-      writeFileSync(
-        path.join(projectDir, "package.json"),
-        JSON.stringify({ name: "user-app", private: true }),
-      );
-      writeFileSync(
-        path.join(projectDir, "node_modules", "playwright", "package.json"),
-        JSON.stringify({ name: "playwright", main: "./index.js" }),
-      );
-      writeFileSync(
-        path.join(projectDir, "node_modules", "playwright", "index.js"),
-        'module.exports = { chromium: { async launch() { throw new Error("MOCK_PROJECT_PLAYWRIGHT_LOADED"); } } };\n',
-      );
-      const inProjHtml = path.join(projectDir, "ref.html");
-      writeFileSync(inProjHtml, "<html><body><h1>Ref</h1></body></html>");
+    const outerTmp = makeTempDir("pds-skill-cwd-");
+    const childTmp = path.join(outerTmp, "child-tmp");
+    mkdirSync(childTmp, { recursive: true });
+    const childEnv = { ...process.env, TMPDIR: childTmp, TEMP: childTmp, TMP: childTmp };
 
-      const skillDir = path.resolve("skills/pds-design-distiller");
+    const projectDir = path.join(outerTmp, "user-app");
+    mkdirSync(path.join(projectDir, "node_modules", "playwright"), { recursive: true });
+    writeFileSync(
+      path.join(projectDir, "package.json"),
+      JSON.stringify({ name: "user-app", private: true }),
+    );
+    writeFileSync(
+      path.join(projectDir, "node_modules", "playwright", "package.json"),
+      JSON.stringify({ name: "playwright", main: "./index.js" }),
+    );
+    writeFileSync(
+      path.join(projectDir, "node_modules", "playwright", "index.js"),
+      'module.exports = { chromium: { async launch() { throw new Error("MOCK_PROJECT_PLAYWRIGHT_LOADED"); } } };\n',
+    );
+    const inProjHtml = path.join(projectDir, "ref.html");
+    writeFileSync(inProjHtml, "<html><body><h1>Ref</h1></body></html>");
+    const fakeJpg = path.join(projectDir, "ref.jpg");
+    writeFileSync(fakeJpg, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
 
-      // 1. Without --project or .pro-designer --out, file:// outside skillDir & tmpdir is refused
+    const skillDir = path.resolve("skills/pds-design-distiller");
+
+    // 1. Without --project or .pro-designer --out, file:// outside skillDir & childTmp is refused
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["scripts/distill-reference.mjs", "web", "--url", `file://${inProjHtml}`],
+          {
+            cwd: skillDir,
+            env: childEnv,
+            stdio: "pipe",
+          },
+        ),
+      (err: unknown) => {
+        const msg =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr: Buffer }).stderr)
+            : "";
+        return msg.includes("Refusing file:// URL outside workspace or temp dir");
+      },
+    );
+
+    // 2. With --out inside <project>/.pro-designer, web URL check passes and loads project Playwright
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "scripts/distill-reference.mjs",
+            "web",
+            "--url",
+            `file://${inProjHtml}`,
+            "--out",
+            path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+          ],
+          { cwd: skillDir, env: childEnv, stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        const msg =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr: Buffer }).stderr)
+            : "";
+        return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
+      },
+    );
+
+    // 3. Non-PNG image decoding loads project Playwright via inferred .pro-designer --out OR explicit --project
+    for (const args of [
+      [
+        "scripts/distill-reference.mjs",
+        "image",
+        "--input",
+        fakeJpg,
+        "--out",
+        path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+      ],
+      ["scripts/distill-reference.mjs", "image", "--input", fakeJpg, "--project", projectDir],
+    ]) {
       assert.throws(
-        () =>
-          execFileSync(
-            "node",
-            ["scripts/distill-reference.mjs", "web", "--url", `file://${inProjHtml}`],
-            {
-              cwd: skillDir,
-              stdio: "pipe",
-            },
-          ),
-        (err: unknown) => {
-          const msg =
-            typeof err === "object" && err !== null && "stderr" in err
-              ? String((err as { stderr: Buffer }).stderr)
-              : "";
-          return msg.includes("Refusing file:// URL outside workspace or temp dir");
-        },
-      );
-
-      // 2. With --out inside <project>/.pro-designer (or --project), URL check passes and loads project Playwright
-      assert.throws(
-        () =>
-          execFileSync(
-            "node",
-            [
-              "scripts/distill-reference.mjs",
-              "web",
-              "--url",
-              `file://${inProjHtml}`,
-              "--out",
-              path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
-            ],
-            { cwd: skillDir, stdio: "pipe" },
-          ),
+        () => execFileSync("node", args, { cwd: skillDir, env: childEnv, stdio: "pipe" }),
         (err: unknown) => {
           const msg =
             typeof err === "object" && err !== null && "stderr" in err
@@ -2320,11 +2346,6 @@ describe("shipped runtime scripts", () => {
           return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
         },
       );
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-      if (!scratchPreExisted) {
-        rmSync(scratchBase, { recursive: true, force: true });
-      }
     }
   });
 });
