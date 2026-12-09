@@ -12,7 +12,7 @@ Measure objective readability, color-vision deficiency (CVD) separation, and mot
 ## Procedure
 
 1. **Select medium-appropriate checks using [a11y-audit.mjs](scripts/a11y-audit.mjs)** (`--help` for flags):
-   - **Palette & CVD audit (`palette`, all media):** evaluate `.pro-designer/workspace/palette.json` or `tokens/palette.json` for APCA Lc / WCAG 2.1 contrast and simulate Protanopia, Deuteranopia, Tritanopia, and Achromatopsia to flag collapsing role pairs:
+   - **Palette & CVD audit (`palette`, all media):** when no explicit `--palette` path is provided, consult `pds-workspace` to locate `.pro-designer/workspace/palette.json` or `tokens/palette.json` under `themesDir` / mounted themes, then evaluate APCA Lc / WCAG 2.1 contrast and simulate Protanopia, Deuteranopia, Tritanopia, and Achromatopsia to flag collapsing role pairs:
      ```bash
      node scripts/a11y-audit.mjs palette \
        --palette .pro-designer/workspace/palette.json --medium web

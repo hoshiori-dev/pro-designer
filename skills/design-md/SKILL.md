@@ -30,7 +30,7 @@ Create, validate, compare, and export compliant Google Labs `DESIGN.md` specific
 
 ## Procedure
 
-1. Scaffold a clean baseline if starting from scratch or an existing `palette.json`:
+1. If no explicit `DESIGN.md` or `palette.json` path is provided, consult `pds-workspace` to locate themes under `themesDir` or mounted Theme Skills. Scaffold a clean baseline if starting from scratch or an existing `palette.json`:
    ```bash
    node scripts/design-md.mjs scaffold \
      --name "<Theme Name>" \

@@ -11,8 +11,8 @@ Package converged aesthetics into a portable Theme Skill where Google Labs `DESI
 
 ## Procedure
 
-1. Confirm `.pro-designer/workspace/palette.json`, `moodboard.png`, and `aesthetic-decisions.md` reflect the converged Step 3 baseline.
-2. Run [compile-theme.mjs](scripts/compile-theme.mjs) (`--help` for flags) to generate `tokens/palette.json`, `tokens/theme.css`, compliant `DESIGN.md`, and `visuals/moodboard.png`:
+1. Consult `pds-workspace` to resolve `themesDir` (if `source: "unset"` and no `--out` directory was specified, ask the designer where to store the compiled Theme Skill—such as `design/themes/<theme-name>`, `.agents/skills/<theme-name>` for optional auto-discovery, or a personal library—before writing) and verify `.pro-designer/workspace/palette.json`, `moodboard.png`, and `aesthetic-decisions.md` reflect the converged Step 3 baseline.
+2. Run [compile-theme.mjs](scripts/compile-theme.mjs) (`--help` for flags) to generate `tokens/palette.json`, `tokens/theme.css`, compliant `DESIGN.md`, and `visuals/moodboard.png` in `<theme-skill-dir>` (e.g. `<themesDir>/<theme-name>`):
    ```bash
    node scripts/compile-theme.mjs \
      --workspace .pro-designer/workspace \

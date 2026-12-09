@@ -114,12 +114,13 @@ flowchart LR
 
 | 技能 | 何时使用 | 主要产出 |
 | :--- | :--- | :--- |
+| **`pds-workspace`** | 查看或配置 Pro Designer 的主题、用例集与视觉原型存放目录 | 解析 `.pro-designer.json`、`.pro-designer/config.json` 与 `~/.config/pro-designer/config.json` 配置级联，发现已有资产并只读检测 `.gitignore` 状态 |
 | **`pds-design-distiller`** | 从已有平面海报、设计稿或网页中提炼核心美学，并结合你的创意诉求衍生出新主题 | 设计语法解构报告、实测色彩/排版/空间参数与衍生主题工作区种子（杜绝逐像素抄袭） |
 | **`pds-theme-explorer`** | 从零开辟新视觉风格、调校情绪板配色，或跨媒介检验风格一致性 | 情绪板探索工作区、交互式 Oklch 调色台与多媒介试跑用例 |
-| **`pds-case-builder`** | 为特定产品形态或媒介定制可复用的视觉评测基准 | 项目内可复用的 Case Suite 技能（覆盖 Web、印刷海报、动效或 3D） |
-| **`pds-theme-compiler`** | 探索收敛后，需要将视觉方案打包为正式主题资产 | 含合规 Google Labs `DESIGN.md`、精简路由 `SKILL.md`、Token 与 16:9 视觉色卡的独立 Theme Skill |
-| **`pds-visual-prototyper`** | 在业务仓库中提前验证真实页面与组件的视觉效果 | 贴合项目实际技术栈、基于挂载 Token 的隔离视觉原型 |
-| **`pds-handoff`** | 视觉原型定稿后，向工程开发输出唯一视觉与规范基准 | 桌面/移动端多视口截图与结构化校验通过的 `HANDOFF.md` |
+| **`pds-case-builder`** | 为特定产品形态或媒介定制可复用的视觉评测基准 | 保存在已配置 `casesDir` 下的可复用 Case Suite 技能（覆盖 Web、印刷海报、动效或 3D） |
+| **`pds-theme-compiler`** | 探索收敛后，需要将视觉方案打包为正式主题资产 | 含合规 Google Labs `DESIGN.md`、精简路由 `SKILL.md`、Token 与 16:9 视觉色卡的独立 Theme Skill，输出到已配置 `themesDir` |
+| **`pds-visual-prototyper`** | 在生产 `src/` 之外创建长期视觉契约原型，避免实现锚定污染 | 贴合项目技术栈复杂度约束、隔离存放在 `prototypesDir`（如 `design/prototypes/`）的视觉契约原型 |
+| **`pds-handoff`** | 视觉原型定稿后，向工程开发输出唯一视觉与规范基准 | 桌面/移动端多视口截图与输出至 `.pro-designer/handoff/` 的结构化 `HANDOFF.md` |
 
 ### 功能性 Craft 技能（按需工程工具）
 
@@ -131,6 +132,13 @@ flowchart LR
 | **`oklch-color-ops`** | 需要数学级精确调对比度，或梳理既有项目的散落 CSS 颜色 | 锁定色相求解 APCA/WCAG 亮度、生成色阶与语义状态色、生成等亮度图表配色，以及按感知距离聚类收敛旧 CSS 颜色 |
 | **`accessibility-audit`** | 需要客观核查可读性、色盲安全性、闪烁风险或真实 DOM 合规 | 输出 APCA/WCAG 矩阵、模拟四类色觉障碍混淆风险、检测光敏闪烁，并对本地页面执行触控目标尺寸与焦点可见性巡检 |
 | **`design-md`** | 需要创建、校验、版本对比或导出规范 Google Labs `DESIGN.md` 文档 | 自动生成合规 `DESIGN.md` 骨架、离线校验 YAML/章节顺序/Token 与 `@` 引用、对比版本退化，并导出 W3C DTCG / Tailwind CSS / CSS 变量 |
+
+### 目录分层与路径配置
+
+Pro Designer 将**临时草稿区**与**长期设计契约**严格分离：
+
+- **`.pro-designer/`（临时工作区）：** 存放探索草稿（`workspace/`）、Step 5 -> 6 临时交付文档（`handoff/`）以及可选的本地无痕 `config.json`。技能在执行期间**绝不擅自修改 `.gitignore`**；若检测到 Git 仓库未忽略 `.pro-designer/`，会在任务结束回复时提示你加入 `.gitignore` 或 `.git/info/exclude`。
+- **长期设计契约（可通过 `pds-workspace` 自定义）：** `themesDir`（主题包）、`casesDir`（用例集）与 `prototypesDir`（视觉原型，隔离在生产 `src/` 之外，如 `design/prototypes/`）支持通过 `.pro-designer.json`（团队共享）、`.pro-designer/config.json`（本地无痕）、`~/.config/pro-designer/config.json`（全局无痕）或自定义 `--config <path>` 配置。
 
 ## 支持客户端与安装方式
 
@@ -148,7 +156,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 **在推荐客户端中安装：**
 
 1. 直接通过插件管理器的仓库地址（`https://github.com/hoshiori-dev/pro-designer`）或发行包归档（`pro-designer-0.2.0.zip`）导入安装。
-2. 安装完成后，宿主会自动加载全部 6 个 `pds-*` 工作流技能与 4 个 Craft 技能。
+2. 安装完成后，宿主会自动加载全部 7 个 `pds-*` 工作流技能与 4 个 Craft 技能。
 3. 使用自然语言描述设计任务，或直接点名某个 `pds-*` 技能即可开始。
 
 ### 关于 Claude Code（当前暂不推荐）
@@ -180,6 +188,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 
 | 目标 | 示例提示词 |
 | :--- | :--- |
+| **配置长期资产存放目录** | *“用 `pds-workspace` 在 `.pro-designer.json` 里把 `themesDir` 设为 `design/themes`，`casesDir` 设为 `design/cases`，`prototypesDir` 设为 `design/prototypes`。”* |
 | **从既有海报/网页学习并做新主题** | *“用 `pds-design-distiller` 学习这张展览海报（或 `https://example.com`），保留它的留白张力和文字对比度哲学，把主色改为暗炭底配青碧强调色后进工作台微调。”* |
 | **从零探索新视觉风格** | *“用 `pds-theme-explorer` 帮我探索一套暖纸底配朱红点缀的瑞士编辑风主题，生成情绪板并打开交互调色工作台。”* |
 | **定制业务评测基准** | *“用 `pds-case-builder` 为我们的暗色金融看板和平面宣传海报创建一套专属 Case Suite。”* |

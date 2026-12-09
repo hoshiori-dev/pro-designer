@@ -33,6 +33,7 @@ Deconstruct existing visual references (graphic posters, UI screenshots, or web 
 4. **Seed workspace & transition into Theme Explorer:**
    - Run `distill-reference.mjs seed-workspace` (applying `--hue-shift`, `--flip-polarity`, or `--polarity dual` as needed) to write `.pro-designer/workspace/palette.json`.
    - Synthesize a **new** `.pro-designer/workspace/moodboard.png` reflecting the blended thesis (using the host's native image tool, a user-configured image MCP, or a designer-supplied image from your prompt) and summarize initial hypotheses in `.pro-designer/workspace/aesthetic-decisions.md`.
+   - Never edit `.gitignore` or `.git/info/exclude`; check `git.shouldSuggestGitignore` via `pds-workspace` and remind the designer post-task if `.pro-designer/` is unignored in Git.
    - Delegate `studio.html` generation (preserving the seeded `palette.json` without re-extracting) and Step 2/3 continuation directly to the **`pds-theme-explorer`** skill.
 
 Done when: `design-study.md`, `telemetry.json`, valid `palette.json`, newly synthesized `moodboard.png`, and `aesthetic-decisions.md` exist in `.pro-designer/workspace/` and control hands off to `pds-theme-explorer` for Step 2/3.

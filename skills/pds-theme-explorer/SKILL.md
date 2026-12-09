@@ -47,7 +47,7 @@ Done when: `palette.json` passes `palette-engine.mjs validate` and `studio.html`
 ## Step 3: Case Suite Probing & Bidirectional Convergence
 
 1. **Pre-consensus before code:** write initial typography pairings, spacing rhythm, motion physics, and 3D lighting assumptions into `.pro-designer/workspace/aesthetic-decisions.md` so all cases share one hypothesis.
-2. Invoke the workspace's Case Suite Skill if one exists, or build zero-boilerplate cases from scratch under `.pro-designer/workspace/_cases_sandbox/<case-id>/` consuming variables derived from `palette.json`. Dispatch parallel subagents per case when supported; otherwise build sequentially.
+2. Consult `pds-workspace` to discover Case Suite Skills in resolved `casesDir` and `.agents/skills/`, or build zero-boilerplate cases from scratch under `.pro-designer/workspace/_cases_sandbox/<case-id>/` consuming variables derived from `palette.json`. Dispatch parallel subagents per case when supported; otherwise build sequentially.
 3. Build the panoramic comparison page via [build-workbench.mjs](scripts/build-workbench.mjs):
 
    ```bash
@@ -57,5 +57,6 @@ Done when: `palette.json` passes `palette-engine.mjs validate` and `studio.html`
 4. **Bidirectional loop:**
    - Palette fails under a real case -> update `palette.json` (and re-run `recompute` / `build-workbench.mjs`).
    - A case yields an unexpected layout or motion breakthrough -> record the decision and _why_ in `aesthetic-decisions.md` first, then refresh affected cases.
+5. **Deferred `.gitignore` advice:** never edit `.gitignore` or `.git/info/exclude`; when finishing a task that writes to `.pro-designer/`, check `git.shouldSuggestGitignore` via `pds-workspace` and advise the designer post-task if `.pro-designer/` is not ignored.
 
 Done when: `moodboard.png`, valid `palette.json`, `aesthetic-decisions.md`, `studio.html`, and `workbench.html` are saved and approved by the designer.
