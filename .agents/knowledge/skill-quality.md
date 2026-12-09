@@ -2,6 +2,16 @@ Read this when authoring, reviewing, pruning, or evaluating shipped skills under
 
 # Skill Quality & Catalog Design
 
+## Upstream Specifications
+
+Consult these primary sources before changing manifest, skill layout, or variable-expansion behavior:
+
+- Agent Plugins spec repository: <https://github.com/agentplugins/agent-plugins-spec>
+- Agent Plugins v1.0.0 (Published normative floor): <https://raw.githubusercontent.com/agentplugins/agent-plugins-spec/refs/heads/main/spec/1.0.0.md>
+- Agent Plugins v1.1.0 (Working Draft, tracked for `assets/icon.png` and hooks): <https://raw.githubusercontent.com/agentplugins/agent-plugins-spec/refs/heads/main/spec/1.1.0.md>
+- Agent Plugins documentation index: <https://agent-plugins.org/llms.txt>
+- Agent Skills documentation index (normative for `SKILL.md` format and relative `scripts/`): <https://agentskills.io/llms.txt>
+
 ## Target Model Floor & Authoring Craft
 
 - **Weakest supported model tier:** mid-tier models (Claude Sonnet / GPT-5 mini / Gemini Flash).
@@ -25,7 +35,7 @@ Read this when authoring, reviewing, pruning, or evaluating shipped skills under
 
 ## Shipped Script CLI & MCP Contracts
 
-- **Scripts (`skills/*/scripts/*.mjs`):** self-contained Node.js ESM (`>= 20`), non-interactive (`stdin` prompts forbidden), `--help` with a real usage example, bounded JSON on `stdout` (`<= 10,000` chars; write large payloads to files and return paths), diagnostics with repair hints on `stderr`, exit `0` ok / `1` operational or validation failure / `2` CLI usage error, idempotent across retries.
+- **Scripts (`skills/*/scripts/*.mjs`):** self-contained Node.js ESM (`>= 20`), non-interactive (`stdin` prompts forbidden), `--help` with a real usage example, bounded JSON on `stdout` (`<= 10,000` chars; write large payloads to files and return paths), diagnostics with repair hints on `stderr`, exit `0` ok / `1` operational or validation failure / `2` CLI usage error, idempotent across retries. `SKILL.md` invokes bundled scripts strictly via skill-root relative `scripts/` paths and uses skill-level delegation (never `${PLUGIN_ROOT}` or cross-skill script paths).
 - **MCP (`mcp.json` + `mcp/*/`):** `command` stays bare on `PATH` (e.g., `node`); `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` appear only in `args`, `env`, or `cwd`.
 
 ## Risk-Tiered Behavioral Verification
