@@ -5,6 +5,23 @@ All notable user-facing changes to **Pro Designer** will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- **`pds-workspace` Skill & Multi-Tier Storage Cascade:** Added `pds-workspace` and `resolve-workspace.mjs` to resolve `themesDir`, `casesDir`, and `prototypesDir` across `--config` > `.pro-designer/config.json` > `.pro-designer.json` > `~/.config/pro-designer/config.json` (`$XDG_CONFIG_HOME`, falling back to `$PLUGIN_DATA/config.json` when absent), perform physical `withinProject` / `insideSrc` containment checks, discover assets safely, and inspect `.pro-designer/` Git ignore state read-only without editing `.gitignore`.
+- **Standalone & Gemini Web App Skill Releases:** `scripts/build-dist.ts` and `.github/workflows/release.yml` now publish changed standalone `<skill-name>.zip` archives (with `SKILL.md` directly at each archive root) alongside `pro-designer-0.3.0.zip`, plus `<skill-name>-gemini.zip` variants with `scripts/` stripped for convenient Gemini Web App upload.
+
+### Changed
+
+- **Skill-Root Relative Script Execution & Skill-Level Delegation:** Migrated all script-bearing skills from `${PLUGIN_ROOT}/skills/...` and cross-skill script invocations to skill-root relative `scripts/<file>.mjs` paths and skill-level delegation, passing `--project <dir>` or inferred workspace roots so browser and image workflows work seamlessly from installed skill directories.
+- **Ephemeral Scratchpad vs. Long-Lived Contracts:** Kept `.pro-designer/` (`workspace/`, `handoff/`, local `config.json`) ephemeral with deferred `.gitignore` / `.git/info/exclude` reminders, moved reusable Theme Skills and Case Suites to configurable `themesDir` / `casesDir`, and redefined Visual Prototypes (`pds-visual-prototyper`) as long-lived visual contracts physically isolated outside production `src/` (default suggestion `design/prototypes`).
+
+### Fixed & Security
+
+- Hardened symlink containment across `pds-workspace` (segment-exact path boundary checks, POSIX symlink traversal before `..` collapse, consistent `--config` validation/read-write target, 64 KiB config cap, exit `2` on flag-as-value errors) and `pds-theme-compiler` (`assertSafeOutputDirs` + post-`mkdirSync` `realpathSync` verification).
+- Restricted incremental release tag baselines in `release.yml` to published stable GitHub Releases with strict SemVer 2.0.0 §9 validation and repository-internal symlink checks on archive outputs and README updates.
+
 ## [0.2.0] - 2026-12-08
 
 ### Removed
