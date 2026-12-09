@@ -24,7 +24,7 @@ Deconstruct existing visual references (graphic posters, UI screenshots, or web 
      --input <project-root>/.pro-designer/workspace/_references/poster.png \
      --out <project-root>/.pro-designer/workspace/telemetry.json
    ```
-   (For live URLs or local HTML files, run `node scripts/distill-reference.mjs web --url <url> --out <project-root>/.pro-designer/workspace/telemetry.json --project <project-root>`.)
+   (For non-PNG images when `--out` is outside `.pro-designer/`, pass `--project <project-root>` so project Playwright resolves. For live URLs or local HTML files, run `node scripts/distill-reference.mjs web --url <url> --out <project-root>/.pro-designer/workspace/telemetry.json --project <project-root>`.)
 2. **Capture the designer's delta:** ask concisely what aspects of the reference(s) to preserve and what new direction, twist, mood shift, or target medium to introduce (e.g. warmer accent hue, flipped light/dark polarity, tighter technical density).
 3. **Author `.pro-designer/workspace/design-study.md`** organized into three mandatory sections:
    - **Inherit (Core Philosophy & `[Measured]`/`[Inferred]` Ratios):** why the reference works (area-weight balance, contrast tension, negative space, scale ratio).
