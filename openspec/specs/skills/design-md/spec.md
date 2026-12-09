@@ -23,3 +23,12 @@ Provides deterministic offline tooling (`design-md.mjs`) and procedural rules to
 
 - **WHEN** `design-md.mjs export --format css-tailwind` runs against a valid `DESIGN.md`
 - **THEN** it exits `0` and outputs an `@theme` CSS variable block with resolved token values
+
+### Requirement: Configured Theme Discovery
+
+`design-md` SHALL consult `pds-workspace` when locating Theme Skill `DESIGN.md` or `tokens/palette.json` files without explicit paths.
+
+#### Scenario: Discovering Theme Skill DESIGN.md via pds-workspace
+
+- **WHEN** `design-md` is invoked to lint or export a project theme without an explicit file path
+- **THEN** it consults `pds-workspace` to discover themes under `themesDir` or mounted skill directories

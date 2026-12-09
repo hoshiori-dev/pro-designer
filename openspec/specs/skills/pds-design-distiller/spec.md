@@ -32,3 +32,12 @@ Distills existing graphic/print images or web pages into measured Oklch, typogra
 
 - **WHEN** `pds-design-distiller` finishes `scripts/distill-reference.mjs seed-workspace` and `moodboard.png` synthesis
 - **THEN** it delegates studio generation and Step 2/3 continuation to `pds-theme-explorer` without referencing `${PLUGIN_ROOT}` or `pds-theme-explorer/scripts/`
+
+### Requirement: Deferred Gitignore Reminder for Distiller Workspace
+
+`pds-design-distiller` SHALL consult `pds-workspace` after seeding `.pro-designer/workspace/` and SHALL emit the post-task `.gitignore` reminder when `git.shouldSuggestGitignore` is `true` without modifying `.gitignore`.
+
+#### Scenario: Advising user to ignore .pro-designer after reference distillation
+
+- **WHEN** `pds-design-distiller` creates `.pro-designer/workspace/` in a Git repository where `.pro-designer` is unignored
+- **THEN** it completes without editing `.gitignore` and includes a closing reminder to ignore `.pro-designer/`
