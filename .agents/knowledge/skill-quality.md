@@ -35,7 +35,7 @@ Consult these primary sources before changing manifest, skill layout, or variabl
 
 ## Shipped Script CLI & MCP Contracts
 
-- **Scripts (`skills/*/scripts/*.mjs`):** self-contained Node.js ESM (`>= 20`), non-interactive (`stdin` prompts forbidden), `--help` with a real usage example, bounded JSON on `stdout` (`<= 10,000` chars; write large payloads to files and return paths), diagnostics with repair hints on `stderr`, exit `0` ok / `1` operational or validation failure / `2` CLI usage error, idempotent across retries. `SKILL.md` invokes bundled scripts strictly via skill-root relative `scripts/` paths and uses skill-level delegation (never `${PLUGIN_ROOT}` or cross-skill script paths).
+- **Scripts (`skills/*/scripts/*.mjs`):** self-contained Node.js ESM (`>= 20`), non-interactive (`stdin` prompts forbidden), `--help` with a real usage example, bounded JSON on `stdout` (`<= 10,000` chars; write large payloads to files and return paths), diagnostics with repair hints on `stderr`, exit `0` ok / `1` operational or validation failure / `2` CLI usage error, idempotent across retries. `SKILL.md` invokes bundled scripts strictly via skill-root relative `scripts/` paths, passes absolute project/workspace paths for CLI file/directory arguments, and uses skill-level delegation (never `${PLUGIN_ROOT}` or cross-skill script paths).
 - **MCP (`mcp.json` + `mcp/*/`):** `command` stays bare on `PATH` (e.g., `node`); `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` appear only in `args`, `env`, or `cwd`.
 
 ## Risk-Tiered Behavioral Verification

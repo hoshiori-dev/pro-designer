@@ -11,12 +11,12 @@ Translate an approved visual prototype (located via `pds-workspace` `prototypesD
 
 ## Procedure
 
-1. Capture multi-viewport and interactive state screenshots into `.pro-designer/handoff/<view-name>/snapshots/` via [capture-and-verify.mjs](scripts/capture-and-verify.mjs) (`--help` for flags):
+1. Capture multi-viewport and interactive state screenshots into `.pro-designer/handoff/<view-name>/snapshots/` via [capture-and-verify.mjs](scripts/capture-and-verify.mjs) (`--help` for flags; pass absolute `<project-root>` paths since commands run from the skill root):
 
    ```bash
    node scripts/capture-and-verify.mjs capture \
      --url <local-prototype-url> \
-     --handoff-dir .pro-designer/handoff/<view-name>
+     --handoff-dir <project-root>/.pro-designer/handoff/<view-name>
    ```
 
    (If Playwright Chromium is unavailable, capture or save `snapshots/*.png` manually and proceed to verification.)
@@ -31,7 +31,7 @@ Translate an approved visual prototype (located via `pds-workspace` `prototypesD
 
    ```bash
    node scripts/capture-and-verify.mjs verify \
-     --handoff-dir .pro-designer/handoff/<view-name>
+     --handoff-dir <project-root>/.pro-designer/handoff/<view-name>
    ```
 5. Leave the production execution setup (fresh session, subagent, or current session) to the designer; preserve `<prototype-dir>` as a long-lived visual contract (never delete prototypes without explicit designer request). Never edit `.gitignore` or `.git/info/exclude`; check `git.shouldSuggestGitignore` via `pds-workspace` and remind the designer post-task if `.pro-designer/` is unignored in Git.
 

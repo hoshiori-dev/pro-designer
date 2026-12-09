@@ -1755,6 +1755,14 @@ describe("shipped runtime scripts", () => {
           `skills/${entry.name}/SKILL.md references missing scripts/${scriptFile}`,
         );
       }
+      const joinedCmds = skillMd.replace(/\\\r?\n\s*/g, " ");
+      const bareRelArgRe =
+        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
+      assert.equal(
+        bareRelArgRe.test(joinedCmds),
+        false,
+        `skills/${entry.name}/SKILL.md must pass absolute project/workspace paths (not bare relative args) to node scripts/*.mjs`,
+      );
     }
   });
 
