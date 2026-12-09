@@ -2,58 +2,85 @@ name: release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths: ["plugin.json"]
+  workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
 
 jobs:
-  verify-and-build:
-    name: verify-and-build
+  check:
+    name: release / check
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      tag_ver: ${{ steps.tag.outputs.tag_ver }}
+      should_release: ${{ steps.plan.outputs.should_release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
-
-      - name: Verify tagged commit is on main
-        run: |
-          git fetch origin main --tags
-          git merge-base --is-ancestor HEAD origin/main
-
-      - name: Verify tag matches plugin.json version
-        id: tag
+          fetch-tags: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - id: plan
+        name: Decide whether to release
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          TAG_VER="${TAG_NAME#v}"
-          SEMVER_ERE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          if [[ ! "$TAG_VER" =~ $SEMVER_ERE ]]; then
-            echo "Error: git tag '${TAG_NAME}' is not valid SemVer (vX.Y.Z)." >&2
-            exit 1
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            node scripts/release-plan.ts --dispatch --github-output "$GITHUB_OUTPUT"
+          else
+            node scripts/release-plan.ts --before "$BEFORE_SHA" --github-output "$GITHUB_OUTPUT"
           fi
-          MANIFEST_VER="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("plugin.json","utf8")).version)')"
-          if [ "$TAG_VER" != "$MANIFEST_VER" ]; then
-            echo "Error: git tag '${TAG_NAME}' (${TAG_VER}) does not match plugin.json#version (${MANIFEST_VER})." >&2
-            exit 1
-          fi
-          echo "tag_ver=${TAG_VER}" >> "$GITHUB_OUTPUT"
 
+  verify-and-build:
+    name: release / verify-and-build
+    needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_release: ${{ steps.recheck.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 12
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+
+      - id: recheck
+        name: Re-verify release tag order
+        run: |
+          set -euo pipefail
+          node scripts/release-plan.ts --dispatch --github-output "$GITHUB_OUTPUT"
+
+      - if: steps.recheck.outputs.should_release == 'true'
+        run: pnpm install --frozen-lockfile
 
       - name: Run full verification gates
+        if: steps.recheck.outputs.should_release == 'true'
         run: |
           pnpm run format:check
           pnpm run lint
@@ -63,6 +90,7 @@ jobs:
           node scripts/check-harness.ts --root .
 
       - name: Install betterleaks v1.10.1
+        if: steps.recheck.outputs.should_release == 'true'
         run: |
           curl -fsSL https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz -o /tmp/betterleaks.tar.gz
           echo "c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e  /tmp/betterleaks.tar.gz" | sha256sum -c -
@@ -70,11 +98,13 @@ jobs:
           install -m 0755 /tmp/betterleaks /usr/local/bin/betterleaks
 
       - name: Secret scan before release
+        if: steps.recheck.outputs.should_release == 'true'
         run: betterleaks git --redact --no-banner
 
       - name: Build and validate release archives
+        if: steps.recheck.outputs.should_release == 'true'
         env:
-          TAG_VER: ${{ steps.tag.outputs.tag_ver }}
+          TAG_VER: ${{ needs.check.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -98,8 +128,9 @@ jobs:
           )
 
       - name: Extract CHANGELOG release notes
+        if: steps.recheck.outputs.should_release == 'true'
         env:
-          TAG_VER: ${{ steps.tag.outputs.tag_ver }}
+          TAG_VER: ${{ needs.check.outputs.version }}
         run: |
           node -e '
             const fs = require("node:fs");
@@ -118,18 +149,20 @@ jobs:
           '
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.recheck.outputs.should_release == 'true'
         with:
           name: release-bundle
           path: |
-            dist/pro-designer-${{ steps.tag.outputs.tag_ver }}.zip
-            dist/pro-designer-${{ steps.tag.outputs.tag_ver }}.zip.sha256
+            dist/pro-designer-${{ needs.check.outputs.version }}.zip
+            dist/pro-designer-${{ needs.check.outputs.version }}.zip.sha256
             dist/skills/*.zip
             dist/skills-sha256sums.txt
             dist/release-notes.md
 
   publish:
-    name: publish
-    needs: verify-and-build
+    name: release / publish
+    needs: [check, verify-and-build]
+    if: needs.verify-and-build.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,11 +174,14 @@ jobs:
 
       - name: Publish GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.ref_name }}
-          TAG_VER: ${{ needs.verify-and-build.outputs.tag_ver }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          TAG_VER: ${{ needs.check.outputs.version }}
+          TARGET_SHA: ${{ needs.check.outputs.sha }}
+          IS_PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
+          set -euo pipefail
           ASSETS=("dist/pro-designer-${TAG_VER}.zip" "dist/pro-designer-${TAG_VER}.zip.sha256")
           shopt -s nullglob
           for skill_zip in dist/skills/*.zip; do
@@ -154,12 +190,18 @@ jobs:
           if [ -f dist/skills-sha256sums.txt ]; then
             ASSETS+=("dist/skills-sha256sums.txt")
           fi
+          EXTRA_FLAGS=(
+            --repo "${GH_REPO}"
+            --target "${TARGET_SHA}"
+            --title "pro-designer ${RELEASE_TAG}"
+          )
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
           if [ -s dist/release-notes.md ]; then
-            gh release create "${TAG_NAME}" "${ASSETS[@]}" \
-              --title "pro-designer ${TAG_NAME}" \
+            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" "${EXTRA_FLAGS[@]}" \
               --notes-file dist/release-notes.md
           else
-            gh release create "${TAG_NAME}" "${ASSETS[@]}" \
-              --title "pro-designer ${TAG_NAME}" \
+            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" "${EXTRA_FLAGS[@]}" \
               --generate-notes
           fi

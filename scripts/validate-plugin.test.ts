@@ -95,6 +95,42 @@ describe("validate-plugin and build-dist", () => {
     assert.ok(report.errors.some((e) => e.includes("mcp.json#mcpServers.bad.type")));
   });
 
+  it("aligns plugin.json#version SemVer checks with release-plan", () => {
+    for (const invalid of ["0.3.1-rc.01", "0.3.1+build.1"]) {
+      const tmp = makeTempDir("pds-semver-bad-");
+      writeFileSync(
+        path.join(tmp, "plugin.json"),
+        JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+          name: "demo",
+          version: invalid,
+          description: "Demo plugin",
+        }),
+      );
+      const report = validatePlugin(tmp);
+      assert.ok(
+        report.errors.some((e) => e.includes("plugin.json#version must be a valid SemVer string")),
+        `Expected version error for ${invalid}`,
+      );
+    }
+
+    const validTmp = makeTempDir("pds-semver-ok-");
+    writeFileSync(
+      path.join(validTmp, "plugin.json"),
+      JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        name: "demo",
+        version: "0.3.1-rc.1",
+        description: "Demo plugin",
+      }),
+    );
+    const validReport = validatePlugin(validTmp);
+    assert.equal(
+      validReport.errors.some((e) => e.includes("plugin.json#version")),
+      false,
+    );
+  });
+
   it("rejects internal skills lacking metadata.internal and name collisions", () => {
     const tmp = makeTempDir("pds-internal-bad-");
     writeFileSync(
