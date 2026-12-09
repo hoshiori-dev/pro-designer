@@ -52,49 +52,13 @@ function resolveUserPath(inputPath, baseDir) {
   return path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(baseDir, expanded);
 }
 
-function resolveWithRealAncestors(targetPath) {
-  let current = path.resolve(targetPath);
-  for (let hop = 0; hop < 20; hop++) {
-    const { root } = path.parse(current);
-    const segments = current.slice(root.length).split(path.sep).filter(Boolean);
-    let cursor = root;
-    let redirected = false;
-    for (let i = 0; i < segments.length; i++) {
-      cursor = path.join(cursor, segments[i]);
-      let lst;
-      try {
-        lst = lstatSync(cursor);
-      } catch {
-        return path.join(cursor, ...segments.slice(i + 1));
-      }
-      if (lst.isSymbolicLink()) {
-        const rawTarget = readlinkSync(cursor);
-        const resolvedLink = path.resolve(path.dirname(cursor), rawTarget);
-        current = path.join(resolvedLink, ...segments.slice(i + 1));
-        redirected = true;
-        break;
-      }
-    }
-    if (!redirected) return current;
-  }
-  throw new Error(`Too many symlink hops resolving path: ${targetPath}`);
+function isRelativePathEscaping(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
-/**
- * Resolve a raw user/config path preserving POSIX symlink traversal BEFORE lexical '..' collapse.
- */
-function resolvePathPreservingSymlinks(rawInput, baseDir) {
-  const expanded = expandHome(rawInput);
-  const absBase = path.resolve(baseDir);
-  const rootPrefix = path.isAbsolute(expanded) ? path.parse(expanded).root : absBase;
-  const relRaw = path.isAbsolute(expanded)
-    ? expanded.slice(path.parse(expanded).root.length)
-    : expanded;
-
-  let parts = relRaw.split(/[\\/]+/).filter(Boolean);
-  let current = rootPrefix;
-  let hops = 0;
-
+function traverseSegmentsFrom(startDir, rawParts, errorLabel, hopsState = { count: 0 }) {
+  let current = startDir;
+  const parts = [...rawParts];
   while (parts.length > 0) {
     const seg = parts.shift();
     if (seg === ".") continue;
@@ -107,32 +71,69 @@ function resolvePathPreservingSymlinks(rawInput, baseDir) {
     try {
       lst = lstatSync(next);
     } catch {
-      current = path.resolve(current, seg, ...parts);
-      break;
+      const remaining = [seg, ...parts].filter((p) => p !== ".");
+      if (!remaining.includes("..")) {
+        return path.join(current, ...remaining);
+      }
+      const collapsed = path.resolve(current, ...remaining);
+      const { root } = path.parse(collapsed);
+      return traverseSegmentsFrom(
+        root,
+        collapsed
+          .slice(root.length)
+          .split(/[\\/]+/)
+          .filter(Boolean),
+        errorLabel,
+        hopsState,
+      );
     }
     if (lst.isSymbolicLink()) {
-      if (++hops > 20) {
-        throw new Error(`Too many symlink hops resolving path: ${rawInput}`);
+      if (++hopsState.count > 20) {
+        throw new Error(`Too many symlink hops resolving path: ${errorLabel}`);
       }
       const rawLink = readlinkSync(next);
       if (path.isAbsolute(rawLink)) {
         const linkRoot = path.parse(rawLink).root;
         current = linkRoot;
-        parts = [
+        parts.unshift(
           ...rawLink
             .slice(linkRoot.length)
             .split(/[\\/]+/)
             .filter(Boolean),
-          ...parts,
-        ];
+        );
       } else {
-        parts = [...rawLink.split(/[\\/]+/).filter(Boolean), ...parts];
+        parts.unshift(...rawLink.split(/[\\/]+/).filter(Boolean));
       }
       continue;
     }
     current = next;
   }
-  return resolveWithRealAncestors(current);
+  return current;
+}
+
+/**
+ * Resolve a raw user/config path preserving POSIX symlink traversal BEFORE lexical '..' collapse.
+ */
+function resolvePathPreservingSymlinks(rawInput, baseDir) {
+  const expanded = expandHome(rawInput);
+  const hopsState = { count: 0 };
+  if (path.isAbsolute(expanded)) {
+    const { root } = path.parse(expanded);
+    const parts = expanded
+      .slice(root.length)
+      .split(/[\\/]+/)
+      .filter(Boolean);
+    return traverseSegmentsFrom(root, parts, rawInput, hopsState);
+  }
+  const absBase = path.resolve(baseDir);
+  const { root: baseRoot } = path.parse(absBase);
+  const baseParts = absBase
+    .slice(baseRoot.length)
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  const resolvedBase = traverseSegmentsFrom(baseRoot, baseParts, baseDir, hopsState);
+  const relParts = expanded.split(/[\\/]+/).filter(Boolean);
+  return traverseSegmentsFrom(resolvedBase, relParts, rawInput, hopsState);
 }
 
 function isPathEqualOrInside(baseRealDir, realTarget) {
@@ -140,7 +141,7 @@ function isPathEqualOrInside(baseRealDir, realTarget) {
 }
 
 function isWithinDirectory(baseRealDir, targetPath) {
-  const realTarget = resolveWithRealAncestors(targetPath);
+  const realTarget = resolvePathPreservingSymlinks(targetPath, baseRealDir);
   return isPathEqualOrInside(baseRealDir, realTarget);
 }
 
@@ -159,7 +160,7 @@ function assertExistingDirectory(dirPath, label) {
 function assertNoSymlinkSegmentsWithin(baseRealDir, targetPath, label) {
   const absTarget = path.resolve(targetPath);
   const rel = path.relative(baseRealDir, absTarget);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return;
+  if (isRelativePathEscaping(rel)) return;
   let cursor = baseRealDir;
   for (const seg of rel.split(path.sep).filter(Boolean)) {
     cursor = path.join(cursor, seg);
@@ -248,10 +249,46 @@ function parseConfigObject(rawText, filePath) {
 
 function isLexicallyInside(baseDir, targetPath) {
   const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return rel !== "" && !isRelativePathEscaping(rel);
 }
 
-function assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot, rawPath = null) {
+function resolveCustomConfigTarget(rawCustom, projectRoot, realProjectRoot) {
+  const baseDir = realProjectRoot ?? projectRoot;
+  const lexicalTarget = resolveUserPath(rawCustom, baseDir);
+  const realTarget = resolvePathPreservingSymlinks(rawCustom, baseDir);
+
+  assertNotSymlink(path.dirname(lexicalTarget), "custom-config parent directory");
+  assertNotSymlink(path.dirname(realTarget), "custom-config parent directory");
+  assertNotSymlink(lexicalTarget, "custom-config");
+  assertNotSymlink(realTarget, "custom-config");
+
+  const expanded = expandHome(rawCustom);
+  const relEntersProject =
+    !path.isAbsolute(expanded) && !isRelativePathEscaping(path.normalize(expanded));
+  const entersProject = Boolean(
+    projectRoot &&
+      realProjectRoot &&
+      (isLexicallyInside(realProjectRoot, lexicalTarget) ||
+        isLexicallyInside(projectRoot, lexicalTarget) ||
+        relEntersProject),
+  );
+
+  if (entersProject) {
+    if (!isPathEqualOrInside(realProjectRoot, realTarget)) {
+      throw new Error(
+        `Refusing in-repo custom config whose parent directory symlinks outside project: ${rawCustom}`,
+      );
+    }
+    if (realTarget !== lexicalTarget) {
+      throw new Error(`Refusing symlink segment for custom-config: ${rawCustom}`);
+    }
+    assertNoSymlinkSegmentsWithin(realProjectRoot, realTarget, "custom-config");
+  }
+
+  return realTarget;
+}
+
+function assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot) {
   const absTarget = path.resolve(filePath);
   assertNotSymlink(path.dirname(absTarget), `${scope} config parent directory`);
   if (scope === "project" || scope === "local") {
@@ -262,14 +299,6 @@ function assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot
     const lexicallyInProject =
       isLexicallyInside(realProjectRoot, absTarget) || isLexicallyInside(projectRoot, absTarget);
     if (lexicallyInProject) {
-      const realCustom = rawPath
-        ? resolvePathPreservingSymlinks(rawPath, realProjectRoot)
-        : resolveWithRealAncestors(absTarget);
-      if (!isPathEqualOrInside(realProjectRoot, realCustom)) {
-        throw new Error(
-          `Refusing in-repo custom config whose parent directory symlinks outside project: ${filePath}`,
-        );
-      }
       assertNoSymlinkSegmentsWithin(realProjectRoot, absTarget, "custom-config");
     }
   }
@@ -281,9 +310,8 @@ function readConfigIfPresent(
   required,
   projectRoot = null,
   realProjectRoot = null,
-  rawPath = null,
 ) {
-  assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot, rawPath);
+  assertSafeConfigAncestors(filePath, scope, projectRoot, realProjectRoot);
   const exists = assertNotSymlink(filePath, `${scope} config`);
   if (!exists) {
     if (required) {
@@ -366,7 +394,7 @@ function existsWithinProject(realProjectRoot, filePath) {
   return isWithinDirectory(realProjectRoot, filePath) && existsSync(filePath);
 }
 
-function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
+function discoverAssets(projectRoot, realProjectRoot, realSrcDir, resolvedPaths) {
   const wsPath = path.join(projectRoot, ".pro-designer", "workspace");
   const wsSafe = isWithinDirectory(realProjectRoot, wsPath);
   const wsExists = wsSafe && existsSync(wsPath);
@@ -435,7 +463,7 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
         path.join(candidate, "tokens", "palette.json"),
       );
       if (!hasDesignMd && !hasPalette) continue;
-      const key = resolveWithRealAncestors(candidate);
+      const key = resolvePathPreservingSymlinks(candidate, realProjectRoot);
       if (seenThemes.has(key)) continue;
       seenThemes.add(key);
       if (themes.length < MAX_DISCOVERED_ITEMS) {
@@ -479,7 +507,7 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
           isWithinDirectory(realProjectRoot, path.join(casesSubdir, f.name)),
       );
       if (mdFiles.length === 0) continue;
-      const key = resolveWithRealAncestors(candidate);
+      const key = resolvePathPreservingSymlinks(candidate, realProjectRoot);
       if (seenCases.has(key)) continue;
       seenCases.add(key);
       if (cases.length < MAX_DISCOVERED_ITEMS) {
@@ -491,20 +519,24 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
   }
 
   // Discover visual prototypes (never auto-enumerate out-of-project paths or escaping symlinks)
+  const protoRealRoot =
+    resolvedPaths.prototypesDir.resolved ??
+    resolvePathPreservingSymlinks(path.join("design", "prototypes"), realProjectRoot);
   const protoRoot =
     resolvedPaths.prototypesDir.resolved ?? path.join(projectRoot, "design", "prototypes");
   const protoWithin = resolvedPaths.prototypesDir.resolved
     ? resolvedPaths.prototypesDir.withinProject
-    : isWithinDirectory(realProjectRoot, protoRoot);
+    : isPathEqualOrInside(realProjectRoot, protoRealRoot);
+  const protoInsideSrc = isPathEqualOrInside(realSrcDir, protoRealRoot);
 
   const protoItems = [];
   let protoExists = false;
   if (protoWithin) {
-    protoExists = existsSync(protoRoot);
+    protoExists = existsSync(protoRealRoot);
     if (protoExists) {
-      for (const entry of safeReadDir(protoRoot)) {
+      for (const entry of safeReadDir(protoRealRoot)) {
         if (entry.name.startsWith(".")) continue;
-        const candidate = path.join(protoRoot, entry.name);
+        const candidate = path.join(protoRealRoot, entry.name);
         if (entry.isSymbolicLink()) {
           if (!isWithinDirectory(realProjectRoot, candidate)) continue;
           try {
@@ -545,6 +577,7 @@ function discoverAssets(projectRoot, realProjectRoot, resolvedPaths) {
     prototypes: {
       root: protoRoot,
       exists: protoExists,
+      insideSrc: protoInsideSrc,
       items: prototypes,
       truncated: protoItems.length > MAX_DISCOVERED_ITEMS,
       skippedExternal: !protoWithin,
@@ -672,8 +705,7 @@ function runResolve(args) {
   });
   for (const custom of customConfigs) {
     layers.push({
-      path: resolveUserPath(custom, realProjectRoot),
-      rawPath: custom,
+      path: resolveCustomConfigTarget(custom, projectRoot, realProjectRoot),
       scope: "custom-config",
       source: "custom-config",
       required: true,
@@ -689,7 +721,6 @@ function runResolve(args) {
       layer.required,
       projectRoot,
       realProjectRoot,
-      layer.rawPath ?? null,
     );
     configFiles.push({
       scope: info.scope,
@@ -732,7 +763,7 @@ function runResolve(args) {
     configFiles,
     paths,
     git: inspectGitState(projectRoot),
-    discovered: discoverAssets(projectRoot, realProjectRoot, paths),
+    discovered: discoverAssets(projectRoot, realProjectRoot, realSrcDir, paths),
   };
   process.stdout.write(`${fitStdoutBudget(result)}\n`);
 }
@@ -855,7 +886,7 @@ function runSet(args) {
   let targetPath;
   let effectiveScope;
   if (customConfig) {
-    targetPath = resolveUserPath(customConfig, realProjectRoot ?? projectRoot);
+    targetPath = resolveCustomConfigTarget(customConfig, projectRoot, realProjectRoot);
     effectiveScope = "custom-config";
   } else if (scope === "project") {
     targetPath = path.join(realProjectRoot, ".pro-designer.json");
@@ -876,7 +907,6 @@ function runSet(args) {
     false,
     projectRoot,
     realProjectRoot,
-    customConfig ?? null,
   );
   const nextConfig = { ...existingInfo.data };
   for (const key of unsets) {

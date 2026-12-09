@@ -116,6 +116,10 @@ function refuseSymlinkTarget(targetPath) {
   }
 }
 
+function isRelativePathEscaping(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 function inferProjectRootFromWorkspace(wsDir) {
   const segs = path.resolve(wsDir).split(path.sep);
   const pdIdx = segs.lastIndexOf(".pro-designer");
@@ -129,7 +133,7 @@ function assertSafeOutputDirs(wsDir, outDir) {
   const projRoot = inferProjectRootFromWorkspace(wsDir);
   if (projRoot) {
     const rel = path.relative(projRoot, outDir);
-    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+    if (!isRelativePathEscaping(rel)) {
       let cursor = projRoot;
       for (const seg of rel.split(path.sep).filter(Boolean)) {
         cursor = path.join(cursor, seg);
@@ -695,7 +699,7 @@ function main() {
   const inferredProjRoot = inferProjectRootFromWorkspace(wsDir);
   if (inferredProjRoot) {
     const relOut = path.relative(inferredProjRoot, path.resolve(outDir));
-    if (!relOut.startsWith("..") && !path.isAbsolute(relOut)) {
+    if (!isRelativePathEscaping(relOut)) {
       const realProjRoot = realpathSync(inferredProjRoot);
       if (realOutDir !== realProjRoot && !realOutDir.startsWith(`${realProjRoot}${path.sep}`)) {
         process.stderr.write(

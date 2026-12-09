@@ -2165,26 +2165,73 @@ describe("shipped runtime scripts", () => {
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
 
-    // 7. In-repo --config via symlinked parent dir (direct & symlink/.. traversal) is refused
+    // 7. In-repo --config via symlinked parent dir (direct, symlink/.. escape, and in-repo redirect) is refused
     writeFileSync(
       path.join(outsideDir, "sub.json"),
       JSON.stringify({ themesDir: "design/themes" }),
     );
+    mkdirSync(path.join(escapeRepo, "nested", "deep"), { recursive: true });
+    writeFileSync(
+      path.join(escapeRepo, "nested", "sub.json"),
+      JSON.stringify({ themesDir: "design/nested-themes" }),
+    );
+    writeFileSync(
+      path.join(escapeRepo, "design", "sub.json"),
+      JSON.stringify({ themesDir: "design/lexical-themes" }),
+    );
+    symlinkSync("../nested/deep", path.join(escapeRepo, "design", "redirect"));
     symlinkSync(outsideDir, path.join(escapeRepo, "configs"));
-    for (const symCfg of ["configs/sub.json", "design/escape/../outside/sub.json"]) {
+    for (const symCfg of [
+      "configs/sub.json",
+      "design/escape/../outside/sub.json",
+      "design/redirect/../sub.json",
+    ]) {
       assert.throws(
         () =>
           execFileSync("node", [script, "resolve", "--project", escapeRepo, "--config", symCfg], {
             stdio: "pipe",
             env: baseEnv,
           }),
-        (err: unknown) =>
-          typeof err === "object" && err !== null && "status" in err && err.status === 1,
+        (err: unknown) => {
+          const statusOk =
+            typeof err === "object" && err !== null && "status" in err && err.status === 1;
+          const stderr =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return statusOk && stderr.includes("Refusing");
+        },
       );
     }
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            script,
+            "set",
+            "--project",
+            escapeRepo,
+            "--config",
+            "design/redirect/../sub.json",
+            "--themes-dir",
+            "design/should-not-write",
+          ],
+          { stdio: "pipe", env: baseEnv },
+        ),
+      (err: unknown) => {
+        const statusOk =
+          typeof err === "object" && err !== null && "status" in err && err.status === 1;
+        const stderr =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr: Buffer }).stderr)
+            : "";
+        return statusOk && stderr.includes("Refusing");
+      },
+    );
 
-    // 8. Repeated set --scope project idempotence & missing flag value before next --flag exits 2
-    for (const themesDir of ["design/themes-v1", "design/themes-v2"]) {
+    // 8. Repeated set --scope project idempotence (with identical args + on-disk verify) & missing flag value exits 2
+    for (const themesDir of ["design/themes-v1", "design/themes-v2", "design/themes-v2"]) {
       const projSet = JSON.parse(
         execFileSync(
           "node",
@@ -2205,6 +2252,10 @@ describe("shipped runtime scripts", () => {
       assert.equal(projSet.scope, "project");
       assert.equal(projSet.config.themesDir, themesDir);
     }
+    assert.deepEqual(
+      JSON.parse(readFileSync(path.join(freshGitRepo, ".pro-designer.json"), "utf8")),
+      { themesDir: "design/themes-v2" },
+    );
     assert.throws(
       () =>
         execFileSync(
@@ -2219,7 +2270,39 @@ describe("shipped runtime scripts", () => {
         typeof err === "object" && err !== null && "status" in err && err.status === 2,
     );
 
-    // 9. compile-theme.mjs refuses existing symlinked outDir/tokens before writing
+    // 8b. Unset default design/prototypes -> ../src/prototypes reports discovered.prototypes.insideSrc: true,
+    //     and nested multi-hop symlink/.. theme under .agents/skills/ is NOT enumerated
+    const defaultProtoRepo = path.join(tmp, "default-proto-repo");
+    mkdirSync(path.join(defaultProtoRepo, "design"), { recursive: true });
+    mkdirSync(path.join(defaultProtoRepo, "src", "prototypes"), { recursive: true });
+    symlinkSync("../src/prototypes", path.join(defaultProtoRepo, "design", "prototypes"));
+    const evilBase = path.join(outsideDir, "evil-base");
+    mkdirSync(path.join(evilBase, "sub"), { recursive: true });
+    writeFileSync(path.join(evilBase, "DESIGN.md"), "# Outside Evil Theme\n");
+    writeFileSync(path.join(defaultProtoRepo, "design", "DESIGN.md"), "# Bait\n");
+    symlinkSync(path.join(evilBase, "sub"), path.join(defaultProtoRepo, "design", "evil-hop"));
+    mkdirSync(path.join(defaultProtoRepo, ".agents", "skills"), { recursive: true });
+    symlinkSync(
+      "../../design/evil-hop/..",
+      path.join(defaultProtoRepo, ".agents", "skills", "evil-theme"),
+    );
+    const defaultProtoRes = JSON.parse(
+      execFileSync("node", [script, "resolve", "--project", defaultProtoRepo], {
+        encoding: "utf8",
+        env: { ...baseEnv, XDG_CONFIG_HOME: xdgEmpty, PLUGIN_DATA: "" },
+      }),
+    ) as {
+      paths: { prototypesDir: { source: string } };
+      discovered: {
+        themes: { items: Array<{ name: string }> };
+        prototypes: { insideSrc: boolean };
+      };
+    };
+    assert.equal(defaultProtoRes.paths.prototypesDir.source, "unset");
+    assert.equal(defaultProtoRes.discovered.prototypes.insideSrc, true);
+    assert.deepEqual(defaultProtoRes.discovered.themes.items, []);
+
+    // 9. compile-theme.mjs refuses existing symlinked outDir/tokens and ..themes symlink ancestors before writing
     const themeWs = path.join(escapeRepo, ".pro-designer", "workspace");
     mkdirSync(themeWs, { recursive: true });
     copyFileSync("assets/icon.png", path.join(themeWs, "moodboard.png"));
@@ -2251,6 +2334,26 @@ describe("shipped runtime scripts", () => {
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
     assert.equal(existsSync(path.join(outsideDir, "palette.json")), false);
+
+    mkdirSync(path.join(escapeRepo, "..themes"), { recursive: true });
+    symlinkSync(outsideDir, path.join(escapeRepo, "..themes", "bad"));
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "skills/pds-theme-compiler/scripts/compile-theme.mjs",
+            "--workspace",
+            themeWs,
+            "--out",
+            path.join(escapeRepo, "..themes", "bad", "aurora"),
+          ],
+          { stdio: "pipe" },
+        ),
+      (err: unknown) =>
+        typeof err === "object" && err !== null && "status" in err && err.status === 1,
+    );
+    assert.equal(existsSync(path.join(outsideDir, "aurora")), false);
   });
   it("allows project-scoped file:// URLs and loads project Playwright when browser scripts run from skill root", () => {
     const outerTmp = makeTempDir("pds-skill-cwd-");

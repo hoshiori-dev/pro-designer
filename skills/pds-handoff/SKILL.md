@@ -20,7 +20,7 @@ Translate an approved visual prototype (located via `pds-workspace` `prototypesD
      --project <project-root>
    ```
 
-   (If Playwright Chromium is unavailable, capture or save `snapshots/*.png` manually and proceed to verification.)
+   (If Playwright Chromium is unavailable, capture or save `snapshots/*.png` manually and proceed to verification. If an approved static prototype lives outside `<project-root>`, serve it over a local loopback HTTP preview such as `http://127.0.0.1:<port>`, since `file://` capture only permits `--project` and temp directories.)
 2. Write `.pro-designer/handoff/<view-name>/HANDOFF.md` containing exactly these five sections:
    - **Visual Truth Snapshots:** relative links to `snapshots/*.png` (desktop, mobile, hover/focus/active states) and key visual notes.
    - **Verified Stack & Base Primitives:** exact import paths of project UI primitives and helpers verified compatible during prototyping.

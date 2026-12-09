@@ -10,7 +10,7 @@ Create reusable, project-scoped Case Suite Skills so designers can trigger multi
 
 ## Procedure
 
-1. Consult `pds-workspace` to resolve `casesDir`; if `source: "unset"` and no destination was specified, ask the designer where to store the suite (e.g., `design/cases`, `.agents/skills/` for optional host auto-discovery, or a personal library) before creating files. Ask which media the suite covers (e.g., Swiss exhibition poster, Remotion kinetic opener, editorial web article, Three.js viewport) and choose a short `suite-<name>` identifier.
+1. Consult `pds-workspace` to resolve `casesDir`; if `source: "unset"` and no destination was specified, ask the designer where to store the suite (e.g., `design/cases`, `.agents/skills/` for optional host auto-discovery, or a personal library) before creating files. Before writing files, verify that the final `<suite-dir>` and its existing parent directories do not resolve via symlink outside the approved destination. Ask which media the suite covers (e.g., Swiss exhibition poster, Remotion kinetic opener, editorial web article, Three.js viewport) and choose a short `suite-<name>` identifier.
 2. Create `<suite-dir>/SKILL.md` (where `<suite-dir>` defaults to `<casesDir>/<suite-name>`, or the explicit destination requested by the designer) that:
    - instructs the agent to read `.pro-designer/workspace/palette.json` and `.pro-designer/workspace/aesthetic-decisions.md` first;
    - builds each case from scratch under `.pro-designer/workspace/_cases_sandbox/<case-id>/`;
