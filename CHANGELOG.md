@@ -5,6 +5,24 @@ All notable user-facing changes to **Pro Designer** will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- `pds-workspace`: added a new workflow skill and `resolve-workspace.mjs` CLI to resolve multi-tier storage configuration (explicit `--config`, project `.pro-designer/config.json`, or user-level config), discover themes/cases/prototypes across tiers, inspect `.gitignore` status read-only, and persist user-confirmed storage preferences.
+- Standalone per-skill release packaging: tagged GitHub Releases now attach `<skill-name>.zip` archives (with `SKILL.md` at archive root) for skills changed since the previous published release, `<skill-name>-gemini.zip` script-stripped variants for skills bundling `scripts/*.mjs` (ready for Gemini Web App upload), and `skills-sha256sums.txt`.
+
+### Changed
+
+- Isolated visual prototypes (`pds-visual-prototyper`) and aesthetic case suites (`pds-case-builder`) outside production `src/` into configurable `design/` (default) or user-configured directories, while keeping ephemeral exploration and handoff artifacts under `.pro-designer/`.
+- Updated `README.md` and `README.zh-CN.md` with per-skill standard and Gemini Web App ZIP download tables and script-limitation guidance.
+
+### Fixed
+
+- Switched all shipped `SKILL.md` script invocations to portable skill-root relative `scripts/...` paths and skill-level delegation (removing `${PLUGIN_ROOT}` and cross-skill script paths per Agent Plugins v1.0.0 and Agent Skills specs).
+- Fixed browser scripts (`pds-design-distiller`, `accessibility-audit`, `pds-handoff`) to resolve project-installed Playwright and allow project-scoped `file://` URLs (plus `--allow-dir` for approved external prototype directories) when invoked from a skill root directory.
+- Hardened workspace, theme compiler, and release packaging path/symlink boundary checks, and scoped standalone skill diff baselines to published non-draft, non-prerelease GitHub Releases.
+
 ## [0.2.0] - 2026-12-08
 
 ### Removed
