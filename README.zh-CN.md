@@ -172,7 +172,7 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
    mkdir -p ~/.claude/skills
    cp -R pro-designer/skills/* ~/.claude/skills/
    ```
-   > **注意：** 若执行过程中宿主未注入 `${PLUGIN_ROOT}` 环境变量，请保持每个技能子目录的完整拷贝，使内置辅助工具与对应的 `SKILL.md` 处于同级目录结构下。如需在 Claude Code 中直接生图，可自行接入偏好的生图 MCP，或按提示词外部生图后保存为 `.pro-designer/workspace/moodboard.png`。
+   > **注意：** 请保持每个技能子目录的完整拷贝，使基于技能根目录的相对路径 `scripts/` 与 `assets/` 辅助工具留在对应的 `SKILL.md` 下（无需宿主注入 `${PLUGIN_ROOT}`）。如需在 Claude Code 中直接生图，可自行接入偏好的生图 MCP，或按提示词外部生图后保存为 `.pro-designer/workspace/moodboard.png`。
 
 </details>
 

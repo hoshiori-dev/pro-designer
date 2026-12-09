@@ -14,11 +14,11 @@ Execute deterministic typography engineering while keeping all font-pairing and 
 1. **Sniff active typography/token sources:** check `.pro-designer/workspace/` or mounted Theme Skill `tokens/theme.css` so generated scale tokens land in the project's active token flow without creating duplicate files.
 2. **Filter & specimen (when font choice is open):**
    - Collect objective constraints from the designer (category, script coverage such as `cjk-sc`/`latin`, variable axes, tabular numerals).
-   - Run [type-engine.mjs](scripts/type-engine.mjs) (`--help` for all flags) `filter` and `specimen` to emit a serverless `type-specimen.html` for visual selection:
+   - Run [type-engine.mjs](scripts/type-engine.mjs) (`--help` for all flags; pass absolute `<project-root>` paths for `--out` / `--out-css` since commands run from the skill root) `filter` and `specimen` to emit a serverless `type-specimen.html` for visual selection:
      ```bash
-     node "${PLUGIN_ROOT}/skills/typography-mechanics/scripts/type-engine.mjs" specimen \
+     node scripts/type-engine.mjs specimen \
        --fonts "Inter,Newsreader,JetBrains Mono" \
-       --out .pro-designer/workspace/type-specimen.html
+       --out <project-root>/.pro-designer/workspace/type-specimen.html
      ```
    - Never pick a final font family on the designer's behalf when options are open; present `type-specimen.html` and wait for explicit selection.
 3. **Fluid scale & fallback metrics (after font/scale parameters are given):**

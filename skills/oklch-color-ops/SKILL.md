@@ -12,10 +12,10 @@ Perform deterministic perceptual color math on explicit color values or existing
 ## Procedure
 
 1. **Check the color source of truth first:** inspect `.pro-designer/workspace/palette.json` or any mounted Theme Skill `tokens/theme.css`. When updating an existing theme workspace, sync changes through `palette.json` rather than introducing disconnected hex literals.
-2. **Select the deterministic operation using [color-ops.mjs](scripts/color-ops.mjs)** (`--help` for flags):
+2. **Select the deterministic operation using [color-ops.mjs](scripts/color-ops.mjs)** (`--help` for flags; pass absolute `<project-root>` paths for `--dir` / `--out-css` since commands run from the skill root):
    - **Contrast solving (`solve-contrast`):** when a foreground/background pair misses target APCA Lc or WCAG contrast, keep hue `H` (and sRGB-clamped chroma `C`) fixed and compute both `darker` and `lighter` passing `L` options:
      ```bash
-     node "${PLUGIN_ROOT}/skills/oklch-color-ops/scripts/color-ops.mjs" solve-contrast \
+     node scripts/color-ops.mjs solve-contrast \
        --fg "#F0562A" --bg "#F6F3EC" --target-apca 60
      ```
      Present every valid direction to the designer rather than silently choosing lighter vs. darker.

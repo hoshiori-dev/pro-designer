@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,8 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 
 const HELP_TEXT = `Usage:
-  node distill-reference.mjs image --input <img1>[,<img2>...] [--out <telemetry.json>]
-  node distill-reference.mjs web --url <local-or-public-url> [--out <telemetry.json>]
+  node distill-reference.mjs image --input <img1>[,<img2>...] [--out <telemetry.json>] [--project <dir>]
+  node distill-reference.mjs web --url <local-or-public-url> [--out <telemetry.json>] [--project <dir>]
   node distill-reference.mjs seed-workspace --telemetry <telemetry.json> --workspace <dir> [--primary-index 0] [--hue-shift <deg>] [--flip-polarity] [--polarity single|dual]
 
 Extract measured Oklch, typographic, and spatial telemetry from existing graphic images or web pages,
@@ -26,6 +27,34 @@ and seed a clean .pro-designer/workspace/palette.json for derivative theme explo
 Example:
   node distill-reference.mjs image --input .pro-designer/workspace/_references/poster.png --out .pro-designer/workspace/telemetry.json
 `;
+
+function resolveExplicitProjectRoot(projectArg) {
+  if (!projectArg) return null;
+  const abs = path.resolve(projectArg);
+  let st;
+  try {
+    st = statSync(abs);
+  } catch {
+    throw new Error(`Project directory does not exist: ${abs}`);
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`Project path is not a directory: ${abs}`);
+  }
+  return realpathSync(abs);
+}
+
+function inferProjectRootFromPath(rawPath) {
+  if (!rawPath) return null;
+  const segs = path.resolve(rawPath).split(path.sep);
+  const idx = segs.lastIndexOf(".pro-designer");
+  if (idx <= 0) return null;
+  const candidate = segs.slice(0, idx).join(path.sep) || path.sep;
+  try {
+    return statSync(candidate).isDirectory() ? realpathSync(candidate) : null;
+  } catch {
+    return null;
+  }
+}
 
 // ---------- Color Math (sRGB <-> Linear <-> Oklab <-> Oklch, APCA-W3, WCAG) ----------
 
@@ -158,7 +187,7 @@ function buildContrastAudit(roles) {
 
 // ---------- Portable Playwright Loader & PNG Decoder ----------
 
-async function loadPlaywright() {
+async function loadPlaywright(projectRoot = null) {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
   const tryReq = async (base) => {
     try {
@@ -191,6 +220,10 @@ async function loadPlaywright() {
     if (hit) return hit;
   }
   if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    if (projectRoot) {
+      const projHit = await tryReq(path.join(projectRoot, "package.json"));
+      if (projHit) return projHit;
+    }
     const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
     if (cwdHit) return cwdHit;
   }
@@ -325,7 +358,7 @@ function getLoopbackPort(rawUrl) {
 
 async function validateBrowserRequestUrl(
   rawUrl,
-  { allowedLoopbackPort = null, allowFile = false } = {},
+  { allowedLoopbackPort = null, allowFile = false, projectRoot = null } = {},
 ) {
   let u;
   try {
@@ -347,6 +380,7 @@ async function validateBrowserRequestUrl(
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -393,7 +427,7 @@ async function validateBrowserRequestUrl(
   return rawUrl;
 }
 
-async function validateWebUrl(rawUrl) {
+async function validateWebUrl(rawUrl, projectRoot = null) {
   let u;
   try {
     u = new URL(rawUrl);
@@ -411,6 +445,7 @@ async function validateWebUrl(rawUrl) {
     }
     const realTarget = realpathSync(targetPath);
     const allowedRoots = [realpathSync(process.cwd()), realpathSync(os.tmpdir())];
+    if (projectRoot) allowedRoots.push(projectRoot);
     const ok = allowedRoots.some(
       (r) => realTarget === r || realTarget.startsWith(`${r}${path.sep}`),
     );
@@ -573,10 +608,10 @@ function decodePngPixels(filePath) {
   return { width, height, pixels };
 }
 
-async function decodeImagePixels(filePath) {
+async function decodeImagePixels(filePath, projectRoot = null) {
   const ext = path.extname(filePath).toLowerCase();
   if (ext === ".png") return decodePngPixels(filePath);
-  const playwright = await loadPlaywright();
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     throw new Error(
       `Cannot decode non-PNG image '${filePath}' without Playwright Chromium. Convert to 8-bit PNG or install playwright.`,
@@ -742,8 +777,8 @@ function summarizeColorSamples(bgSamples, fgSamples = bgSamples) {
   };
 }
 
-async function analyzeImageFile(filePath) {
-  const decoded = await decodeImagePixels(filePath);
+async function analyzeImageFile(filePath, projectRoot = null) {
+  const decoded = await decodeImagePixels(filePath, projectRoot);
   const sw = decoded.sampleWidth ?? decoded.width;
   const sh = decoded.sampleHeight ?? decoded.height;
   const px = decoded.pixels;
@@ -793,9 +828,9 @@ async function analyzeImageFile(filePath) {
   };
 }
 
-async function analyzeWebPage(rawUrl) {
-  const url = await validateWebUrl(rawUrl);
-  const playwright = await loadPlaywright();
+async function analyzeWebPage(rawUrl, projectRoot = null) {
+  const url = await validateWebUrl(rawUrl, projectRoot);
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     throw new Error(
       "Playwright is not installed in this environment. Install playwright + Chromium to run live web reference telemetry, or supply a screenshot via 'image'.",
@@ -816,7 +851,7 @@ async function analyzeWebPage(rawUrl) {
       await context.route("**/*", async (route) => {
         const reqUrl = route.request().url();
         try {
-          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile });
+          await validateBrowserRequestUrl(reqUrl, { allowedLoopbackPort, allowFile, projectRoot });
           if (!reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")) {
             await route.continue();
             return;
@@ -1287,8 +1322,8 @@ function parseArgs(argv) {
 async function main() {
   const { cmd, flags } = parseArgs(process.argv.slice(2));
   const allowed = {
-    image: new Set(["input", "out"]),
-    web: new Set(["url", "out"]),
+    image: new Set(["input", "out", "project"]),
+    web: new Set(["url", "out", "project"]),
     "seed-workspace": new Set([
       "telemetry",
       "workspace",
@@ -1330,13 +1365,15 @@ async function main() {
       }
     }
     const refs = [];
-    for (const p of inputs) {
-      try {
-        refs.push(await analyzeImageFile(path.resolve(p)));
-      } catch (err) {
-        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-        process.exit(1);
+    try {
+      const projectRoot =
+        resolveExplicitProjectRoot(flags.project) ?? inferProjectRootFromPath(flags.out);
+      for (const p of inputs) {
+        refs.push(await analyzeImageFile(path.resolve(p), projectRoot));
       }
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
     }
     const pols = [...new Set(refs.map((r) => r.polarity))];
     const chromas = refs.map((r) => r.p90Chroma);
@@ -1373,7 +1410,9 @@ async function main() {
     }
     let ref;
     try {
-      ref = await analyzeWebPage(flags.url);
+      const projectRoot =
+        resolveExplicitProjectRoot(flags.project) ?? inferProjectRootFromPath(flags.out);
+      ref = await analyzeWebPage(flags.url, projectRoot);
     } catch (err) {
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exit(1);

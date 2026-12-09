@@ -9,7 +9,7 @@ compatibility: Requires Node.js >= 20 (or Bun >= 1.1) for bundled Oklch and HTML
 
 Explore aesthetics iteratively inside `.pro-designer/workspace/` as a mutable living draft until the moodboard, `palette.json`, and `aesthetic-decisions.md` converge across media.
 
-> **Entering from `pds-design-distiller`:** if `.pro-designer/workspace/` already contains distilled `palette.json`, newly synthesized `moodboard.png`, and `design-study.md`, skip Step 1 and enter directly at **Step 2 (`studio.html` tuning)** and **Step 3 (Case Probing)**.
+> **Entering from `pds-design-distiller`:** if `.pro-designer/workspace/` already contains distilled `palette.json`, newly synthesized `moodboard.png`, and `design-study.md`, skip Step 1 and Step 2.1 (`extract`)—preserve the seeded `palette.json` (run `scripts/palette-engine.mjs validate` if needed), start at **Step 2.3 (`build-studio.mjs`)** for studio tuning, and continue to **Step 3 (Case Probing)**.
 
 ## Step 1: Moodboard Creation
 
@@ -24,19 +24,19 @@ Done when: `.pro-designer/workspace/moodboard.png` exists and is approved by the
 
 ## Step 2: Oklch Baseline & Serverless Studio
 
-1. Run [palette-engine.mjs](scripts/palette-engine.mjs) (`--help` for flags) to cluster `moodboard.png` in Oklch space and write `.pro-designer/workspace/palette.json`:
+1. **(Scratch moodboards only—skip if `palette.json` was already seeded by `pds-design-distiller`):** resolve workspace paths to absolute `<project-root>` paths before running [palette-engine.mjs](scripts/palette-engine.mjs) (`--help` for flags, since commands run from the skill root) to cluster `moodboard.png` in Oklch space and write `.pro-designer/workspace/palette.json`:
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/palette-engine.mjs" extract \
-     --image .pro-designer/workspace/moodboard.png \
-     --out .pro-designer/workspace/palette.json
+   node scripts/palette-engine.mjs extract \
+     --image <project-root>/.pro-designer/workspace/moodboard.png \
+     --out <project-root>/.pro-designer/workspace/palette.json
    ```
 2. **Single-polarity default:** keep `polarity: "single"` unless the designer explicitly asks for dual Light/Dark web modes (`--polarity dual`).
 3. Compile the serverless interactive studio via [build-studio.mjs](scripts/build-studio.mjs):
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-studio.mjs" \
-     --workspace .pro-designer/workspace
+   node scripts/build-studio.mjs \
+     --workspace <project-root>/.pro-designer/workspace
    ```
 
    Open or return the local path to `.pro-designer/workspace/studio.html` immediately; never start a persistent HTTP server.
@@ -51,8 +51,8 @@ Done when: `palette.json` passes `palette-engine.mjs validate` and `studio.html`
 3. Build the panoramic comparison page via [build-workbench.mjs](scripts/build-workbench.mjs):
 
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-workbench.mjs" \
-     --workspace .pro-designer/workspace
+   node scripts/build-workbench.mjs \
+     --workspace <project-root>/.pro-designer/workspace
    ```
 4. **Bidirectional loop:**
    - Palette fails under a real case -> update `palette.json` (and re-run `recompute` / `build-workbench.mjs`).

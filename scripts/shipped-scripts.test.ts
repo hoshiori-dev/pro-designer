@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -1720,5 +1721,144 @@ describe("shipped runtime scripts", () => {
       (err: unknown) =>
         typeof err === "object" && err !== null && "status" in err && err.status === 1,
     );
+  });
+
+  it("shipped SKILL.md files use only skill-root relative scripts without PLUGIN_ROOT or cross-skill script paths", () => {
+    const pluginRootToken = ["$", "{PLUGIN_ROOT}"].join("");
+    const skillsRoot = path.resolve("skills");
+    for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const skillDir = path.join(skillsRoot, entry.name);
+      const skillMd = readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+      assert.equal(
+        skillMd.includes(pluginRootToken),
+        false,
+        `skills/${entry.name}/SKILL.md must not reference ${pluginRootToken}`,
+      );
+      assert.equal(
+        /\.\.[/\\].*scripts[/\\]/.test(skillMd),
+        false,
+        `skills/${entry.name}/SKILL.md must not escape via ../.../scripts/`,
+      );
+      for (const match of skillMd.matchAll(/skills\/([a-z0-9-]+)\/scripts\//g)) {
+        assert.fail(
+          `skills/${entry.name}/SKILL.md must not reference cross-skill or repo-root path skills/${match[1]}/scripts/`,
+        );
+      }
+      for (const match of skillMd.matchAll(/\bscripts\/([a-zA-Z0-9._-]+\.mjs)\b/g)) {
+        const scriptFile = match[1];
+        assert.ok(scriptFile);
+        assert.equal(
+          existsSync(path.join(skillDir, "scripts", scriptFile)),
+          true,
+          `skills/${entry.name}/SKILL.md references missing scripts/${scriptFile}`,
+        );
+      }
+      const joinedCmds = skillMd.replace(/\\\r?\n\s*/g, " ");
+      const bareRelArgRe =
+        /node\s+scripts\/[^\n]*\s(?:--workspace|--out|--input|--palette|--handoff-dir|--file|--dir|--project)\s+(?:\.pro-designer\b|DESIGN\.md\b|tokens\/|theme\.css\b|\.(?:\s|$))/;
+      assert.equal(
+        bareRelArgRe.test(joinedCmds),
+        false,
+        `skills/${entry.name}/SKILL.md must pass absolute project/workspace paths (not bare relative args) to node scripts/*.mjs`,
+      );
+    }
+  });
+
+  it("allows project-scoped file:// URLs and loads project Playwright when browser scripts run from skill root", () => {
+    const outerTmp = makeTempDir("pds-skill-cwd-");
+    const childTmp = path.join(outerTmp, "child-tmp");
+    mkdirSync(childTmp, { recursive: true });
+    const childEnv = { ...process.env, TMPDIR: childTmp, TEMP: childTmp, TMP: childTmp };
+
+    const projectDir = path.join(outerTmp, "user-app");
+    mkdirSync(path.join(projectDir, "node_modules", "playwright"), { recursive: true });
+    writeFileSync(
+      path.join(projectDir, "package.json"),
+      JSON.stringify({ name: "user-app", private: true }),
+    );
+    writeFileSync(
+      path.join(projectDir, "node_modules", "playwright", "package.json"),
+      JSON.stringify({ name: "playwright", main: "./index.js" }),
+    );
+    writeFileSync(
+      path.join(projectDir, "node_modules", "playwright", "index.js"),
+      'module.exports = { chromium: { async launch() { throw new Error("MOCK_PROJECT_PLAYWRIGHT_LOADED"); } } };\n',
+    );
+    const inProjHtml = path.join(projectDir, "ref.html");
+    writeFileSync(inProjHtml, "<html><body><h1>Ref</h1></body></html>");
+    const fakeJpg = path.join(projectDir, "ref.jpg");
+    writeFileSync(fakeJpg, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    const skillDir = path.resolve("skills/pds-design-distiller");
+
+    // 1. Without --project or .pro-designer --out, file:// outside skillDir & childTmp is refused
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          ["scripts/distill-reference.mjs", "web", "--url", `file://${inProjHtml}`],
+          {
+            cwd: skillDir,
+            env: childEnv,
+            stdio: "pipe",
+          },
+        ),
+      (err: unknown) => {
+        const msg =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr: Buffer }).stderr)
+            : "";
+        return msg.includes("Refusing file:// URL outside workspace or temp dir");
+      },
+    );
+
+    // 2. With --out inside <project>/.pro-designer, web URL check passes and loads project Playwright
+    assert.throws(
+      () =>
+        execFileSync(
+          "node",
+          [
+            "scripts/distill-reference.mjs",
+            "web",
+            "--url",
+            `file://${inProjHtml}`,
+            "--out",
+            path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+          ],
+          { cwd: skillDir, env: childEnv, stdio: "pipe" },
+        ),
+      (err: unknown) => {
+        const msg =
+          typeof err === "object" && err !== null && "stderr" in err
+            ? String((err as { stderr: Buffer }).stderr)
+            : "";
+        return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
+      },
+    );
+
+    // 3. Non-PNG image decoding loads project Playwright via inferred .pro-designer --out OR explicit --project
+    for (const args of [
+      [
+        "scripts/distill-reference.mjs",
+        "image",
+        "--input",
+        fakeJpg,
+        "--out",
+        path.join(projectDir, ".pro-designer", "workspace", "telemetry.json"),
+      ],
+      ["scripts/distill-reference.mjs", "image", "--input", fakeJpg, "--project", projectDir],
+    ]) {
+      assert.throws(
+        () => execFileSync("node", args, { cwd: skillDir, env: childEnv, stdio: "pipe" }),
+        (err: unknown) => {
+          const msg =
+            typeof err === "object" && err !== null && "stderr" in err
+              ? String((err as { stderr: Buffer }).stderr)
+              : "";
+          return msg.includes("MOCK_PROJECT_PLAYWRIGHT_LOADED");
+        },
+      );
+    }
   });
 });

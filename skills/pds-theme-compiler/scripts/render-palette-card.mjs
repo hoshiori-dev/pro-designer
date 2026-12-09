@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,7 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const HELP_TEXT = `Usage:
-  node render-palette-card.mjs --palette <palette.json> --out <palette-spec.png> [--emit-html <spec.html>]
+  node render-palette-card.mjs --palette <palette.json> --out <palette-spec.png> [--emit-html <spec.html>] [--project <dir>]
   node render-palette-card.mjs --palette <palette.json> --emit-html <spec.html>
 
 Render an isomorphic 16:9 (1920x1080) 4-quadrant palette specification card from palette.json.
@@ -21,6 +22,34 @@ Uses Playwright Chromium for PNG output; --emit-html writes the self-contained 1
 Example:
   node render-palette-card.mjs --palette .pro-designer/workspace/palette.json --out ./my-theme/visuals/palette-spec.png
 `;
+
+function resolveExplicitProjectRoot(projectArg) {
+  if (!projectArg) return null;
+  const abs = path.resolve(projectArg);
+  let st;
+  try {
+    st = statSync(abs);
+  } catch {
+    throw new Error(`Project directory does not exist: ${abs}`);
+  }
+  if (!st.isDirectory()) {
+    throw new Error(`Project path is not a directory: ${abs}`);
+  }
+  return realpathSync(abs);
+}
+
+function inferProjectRootFromPath(rawPath) {
+  if (!rawPath) return null;
+  const segs = path.resolve(rawPath).split(path.sep);
+  const idx = segs.lastIndexOf(".pro-designer");
+  if (idx <= 0) return null;
+  const candidate = segs.slice(0, idx).join(path.sep) || path.sep;
+  try {
+    return statSync(candidate).isDirectory() ? realpathSync(candidate) : null;
+  } catch {
+    return null;
+  }
+}
 
 function escapeHtml(s) {
   return String(s)
@@ -87,7 +116,7 @@ function sanitizeCardPalette(rawPalette) {
   return out;
 }
 
-async function loadPlaywright() {
+async function loadPlaywright(projectRoot = null) {
   const unwrap = (m) => (m?.chromium ? m : m?.default?.chromium ? m.default : null);
   const tryReq = async (base) => {
     try {
@@ -120,6 +149,10 @@ async function loadPlaywright() {
     if (hit) return hit;
   }
   if (process.env.PDS_DISABLE_CWD_PLAYWRIGHT !== "1") {
+    if (projectRoot) {
+      const projHit = await tryReq(path.join(projectRoot, "package.json"));
+      if (projHit) return projHit;
+    }
     const cwdHit = await tryReq(path.join(process.cwd(), "package.json"));
     if (cwdHit) return cwdHit;
   }
@@ -277,6 +310,7 @@ async function main() {
   let palettePath;
   let outPng;
   let emitHtml;
+  let projectArg;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -289,6 +323,8 @@ async function main() {
       outPng = takeFlagValue(args, ++i, "--out");
     } else if (arg === "--emit-html") {
       emitHtml = takeFlagValue(args, ++i, "--emit-html");
+    } else if (arg === "--project") {
+      projectArg = takeFlagValue(args, ++i, "--project");
     } else {
       process.stderr.write(`Unknown argument: ${arg}. Run with --help.\n`);
       process.exit(2);
@@ -323,7 +359,9 @@ async function main() {
     return;
   }
 
-  const playwright = await loadPlaywright();
+  const projectRoot =
+    resolveExplicitProjectRoot(projectArg) ?? inferProjectRootFromPath(resolvedPalette);
+  const playwright = await loadPlaywright(projectRoot);
   if (!playwright) {
     process.stderr.write(
       "Playwright is not installed in this environment. Install playwright + Chromium (`npx playwright install chromium`) or pass --emit-html to export the 16:9 HTML card.\n",

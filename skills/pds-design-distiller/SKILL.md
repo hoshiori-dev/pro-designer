@@ -18,21 +18,21 @@ Deconstruct existing visual references (graphic posters, UI screenshots, or web 
 
 ## Procedure
 
-1. **Stage raw inputs & measure telemetry:** keep source files inside `.pro-designer/workspace/_references/` and run [distill-reference.mjs](scripts/distill-reference.mjs) (`--help` for flags):
+1. **Stage raw inputs & measure telemetry:** keep source files inside `.pro-designer/workspace/_references/`, resolve workspace paths to absolute `<project-root>` paths before running [distill-reference.mjs](scripts/distill-reference.mjs) (`--help` for flags, since commands execute from the skill root):
    ```bash
-   node "${PLUGIN_ROOT}/skills/pds-design-distiller/scripts/distill-reference.mjs" image \
-     --input .pro-designer/workspace/_references/poster.png \
-     --out .pro-designer/workspace/telemetry.json
+   node scripts/distill-reference.mjs image \
+     --input <project-root>/.pro-designer/workspace/_references/poster.png \
+     --out <project-root>/.pro-designer/workspace/telemetry.json
    ```
-   (For live URLs or local HTML files, run `distill-reference.mjs web --url <url> --out .pro-designer/workspace/telemetry.json`.)
+   (For non-PNG images when `--out` is outside `.pro-designer/`, pass `--project <project-root>` so project Playwright resolves. For live URLs or local HTML files, run `node scripts/distill-reference.mjs web --url <url> --out <project-root>/.pro-designer/workspace/telemetry.json --project <project-root>`.)
 2. **Capture the designer's delta:** ask concisely what aspects of the reference(s) to preserve and what new direction, twist, mood shift, or target medium to introduce (e.g. warmer accent hue, flipped light/dark polarity, tighter technical density).
 3. **Author `.pro-designer/workspace/design-study.md`** organized into three mandatory sections:
    - **Inherit (Core Philosophy & `[Measured]`/`[Inferred]` Ratios):** why the reference works (area-weight balance, contrast tension, negative space, scale ratio).
    - **Mutate / Blend (Designer's Twist):** exact adaptations separating the new theme from the reference.
    - **Discard (Strip List):** specific logos, copy, photography, proprietary art, and layout boilerplate excluded.
 4. **Seed workspace & transition into Theme Explorer:**
-   - Run `distill-reference.mjs seed-workspace` (applying `--hue-shift`, `--flip-polarity`, or `--polarity dual` as needed) to write `.pro-designer/workspace/palette.json`.
-   - Synthesize a **new** `.pro-designer/workspace/moodboard.png` reflecting the blended thesis (using the host's native image tool, a user-configured image MCP, or a designer-supplied image from your prompt), summarize initial hypotheses in `.pro-designer/workspace/aesthetic-decisions.md`, and open the studio via `node "${PLUGIN_ROOT}/skills/pds-theme-explorer/scripts/build-studio.mjs" --workspace .pro-designer/workspace`.
-   - Hand directly to **`pds-theme-explorer` (Step 2 Studio tuning & Step 3 Case Probing) -> `pds-theme-compiler`**.
+   - Run `node scripts/distill-reference.mjs seed-workspace --telemetry <project-root>/.pro-designer/workspace/telemetry.json --workspace <project-root>/.pro-designer/workspace` (applying `--hue-shift`, `--flip-polarity`, or `--polarity dual` as needed) to write `.pro-designer/workspace/palette.json`.
+   - Synthesize a **new** `.pro-designer/workspace/moodboard.png` reflecting the blended thesis (using the host's native image tool, a user-configured image MCP, or a designer-supplied image from your prompt) and summarize initial hypotheses in `.pro-designer/workspace/aesthetic-decisions.md`.
+   - Delegate `studio.html` generation (preserving the seeded `palette.json` without re-extracting) and Step 2/3 continuation directly to the **`pds-theme-explorer`** skill.
 
-Done when: `design-study.md`, `telemetry.json`, valid `palette.json`, newly synthesized `moodboard.png`, and `studio.html` exist in `.pro-designer/workspace/` ready for `pds-theme-explorer` Step 2/3.
+Done when: `design-study.md`, `telemetry.json`, valid `palette.json`, newly synthesized `moodboard.png`, and `aesthetic-decisions.md` exist in `.pro-designer/workspace/` and control hands off to `pds-theme-explorer` for Step 2/3.
