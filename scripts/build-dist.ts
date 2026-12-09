@@ -25,7 +25,7 @@ const ALLOWLIST_FILES = new Set([
 const ALLOWLIST_DIRS = new Set(["assets", "skills", "mcp"]);
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SEMVER_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const MAX_SKILL_ZIP_BYTES = 100 * 1024 * 1024;
 const MAX_STDOUT_CHARS = 10_000;
 const REPO_RELEASES_BASE = "https://github.com/hoshiori-dev/pro-designer/releases/download";
@@ -34,7 +34,7 @@ function printHelp(): void {
   const lines = [
     "Usage:",
     "  node scripts/build-dist.ts [--root <dir>] [--out <zip-path>]",
-    "  node scripts/build-dist.ts --skills [--root <dir>] [--out-dir <dir>] [--skill <name>]... [--changed-since <ref> | --changed-since-prev-tag] [--validate] [--sync-readme-version <X.Y.Z>]",
+    "  node scripts/build-dist.ts --skills [--root <dir>] [--out-dir <dir>] [--skill <name>]... [--changed-since <ref> | --changed-since-prev-tag [--published-tags-file <path>]] [--validate] [--sync-readme-version <X.Y.Z>]",
     "",
     "Build a portable Agent Plugin release archive from an explicit allowlist, or package",
     "standalone single-skill ZIP archives (SKILL.md at archive root), rejecting symlinks and internal paths.",
@@ -89,7 +89,33 @@ function compareSemver(a: string, b: string): number {
   return comparePrerelease(va.pre, vb.pre);
 }
 
-function assertSafeOutputTarget(targetOut: string): void {
+function assertNoSymlinkAncestorsWithin(rootDir: string, targetPath: string): void {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return;
+  }
+  let cursor = resolvedRoot;
+  for (const seg of rel.split(path.sep).filter(Boolean)) {
+    cursor = path.join(cursor, seg);
+    let lst: ReturnType<typeof lstatSync>;
+    try {
+      lst = lstatSync(cursor);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw err;
+    }
+    if (lst.isSymbolicLink()) {
+      throw new Error(`Refusing symlink path in repository output target: ${cursor}`);
+    }
+  }
+}
+
+function assertSafeOutputTarget(targetOut: string, rootDir?: string): void {
+  if (rootDir) {
+    assertNoSymlinkAncestorsWithin(rootDir, targetOut);
+  }
   let lst: ReturnType<typeof lstatSync>;
   try {
     lst = lstatSync(targetOut);
@@ -123,7 +149,7 @@ export function buildDistArchive(
     resolvedRoot,
     outPath ?? path.join("dist", `${manifest.name}-${manifest.version}.zip`),
   );
-  assertSafeOutputTarget(targetOut);
+  assertSafeOutputTarget(targetOut, resolvedRoot);
 
   const entries: ZipInputEntry[] = [];
 
@@ -182,9 +208,18 @@ export function listShippedSkills(rootDir: string): string[] {
   return names;
 }
 
-export function findPreviousReleaseTag(rootDir: string): string | null {
+export function findPreviousReleaseTag(
+  rootDir: string,
+  publishedTags?: Iterable<string>,
+): string | null {
   const resolvedRoot = path.resolve(rootDir);
   if (!existsSync(path.join(resolvedRoot, ".git"))) return null;
+  const publishedSet =
+    publishedTags === undefined
+      ? null
+      : new Set([...publishedTags].map((t) => t.trim()).filter(Boolean));
+  if (publishedSet !== null && publishedSet.size === 0) return null;
+
   const mergedRaw = execFileSync("git", ["tag", "--list", "v*", "--merged", "HEAD"], {
     cwd: resolvedRoot,
     encoding: "utf8",
@@ -200,7 +235,13 @@ export function findPreviousReleaseTag(rootDir: string): string | null {
   const candidates = mergedRaw
     .split(/\r?\n/)
     .map((t) => t.trim())
-    .filter((t) => t.startsWith("v") && !headTags.has(t) && SEMVER_RE.test(t.slice(1)));
+    .filter(
+      (t) =>
+        t.startsWith("v") &&
+        !headTags.has(t) &&
+        SEMVER_RE.test(t.slice(1)) &&
+        (publishedSet === null || publishedSet.has(t)),
+    );
 
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => compareSemver(b.slice(1), a.slice(1)));
@@ -283,7 +324,7 @@ export function buildSkillArchive(
     resolvedRoot,
     outPath ?? path.join("dist", "skills", `${skillName}.zip`),
   );
-  assertSafeOutputTarget(targetOut);
+  assertSafeOutputTarget(targetOut, resolvedRoot);
 
   const entries: ZipInputEntry[] = [];
   collectDirEntries(skillRoot, skillRoot, "", entries, true);
@@ -404,6 +445,7 @@ export function buildSkillsDist(
     skills?: string[];
     changedSince?: string;
     changedSincePrevTag?: boolean;
+    publishedTags?: Iterable<string>;
     validate?: boolean;
   } = {},
 ): {
@@ -436,7 +478,7 @@ export function buildSkillsDist(
     targetSkills = [...new Set(options.skills)].sort();
   } else if (options.changedSincePrevTag || options.changedSince !== undefined) {
     baseRef = options.changedSincePrevTag
-      ? findPreviousReleaseTag(resolvedRoot)
+      ? findPreviousReleaseTag(resolvedRoot, options.publishedTags)
       : (options.changedSince ?? null);
     targetSkills = detectChangedSkills(resolvedRoot, baseRef).skills;
   } else {
@@ -501,6 +543,7 @@ export function syncSkillReleaseLinks(
   const pendingWrites: Array<{ relName: string; filePath: string; content: string }> = [];
   for (const relName of ["README.md", "README.zh-CN.md"]) {
     const filePath = path.join(resolvedRoot, relName);
+    assertSafeOutputTarget(filePath, resolvedRoot);
     if (!existsSync(filePath)) continue;
     const orig = readFileSync(filePath, "utf8");
     let next = orig;
@@ -596,6 +639,7 @@ function main(): void {
   const selectedSkills: string[] = [];
   let changedSince: string | undefined;
   let changedSincePrevTag = false;
+  let publishedTagsFile: string | undefined;
   let validate = false;
   let syncReadmeVersion: string | undefined;
 
@@ -618,6 +662,8 @@ function main(): void {
       changedSince = takeFlagValue(args, ++i, "--changed-since");
     } else if (arg === "--changed-since-prev-tag") {
       changedSincePrevTag = true;
+    } else if (arg === "--published-tags-file") {
+      publishedTagsFile = takeFlagValue(args, ++i, "--published-tags-file");
     } else if (arg === "--validate") {
       validate = true;
     } else if (arg === "--sync-readme-version") {
@@ -634,12 +680,17 @@ function main(): void {
       selectedSkills.length > 0 ||
       changedSince !== undefined ||
       changedSincePrevTag ||
+      publishedTagsFile !== undefined ||
       validate ||
       syncReadmeVersion !== undefined)
   ) {
     process.stderr.write(
-      "Usage error: --out-dir, --skill, --changed-since*, --validate, and --sync-readme-version require --skills.\n",
+      "Usage error: --out-dir, --skill, --changed-since*, --published-tags-file, --validate, and --sync-readme-version require --skills.\n",
     );
+    process.exit(2);
+  }
+  if (publishedTagsFile !== undefined && !changedSincePrevTag) {
+    process.stderr.write("Usage error: --published-tags-file requires --changed-since-prev-tag.\n");
     process.exit(2);
   }
   if (skillsMode && out !== undefined) {
@@ -662,11 +713,26 @@ function main(): void {
       writeBoundedJson(buildDistArchive(root, out));
       return;
     }
+    let publishedTags: string[] | undefined;
+    if (publishedTagsFile !== undefined) {
+      const resolvedTagsFile = path.resolve(root, publishedTagsFile);
+      const tagsStat = lstatSync(resolvedTagsFile);
+      if (tagsStat.isSymbolicLink() || !tagsStat.isFile()) {
+        throw new Error(
+          `--published-tags-file must be a regular non-symlink file: ${resolvedTagsFile}`,
+        );
+      }
+      publishedTags = readFileSync(resolvedTagsFile, "utf8")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
     const result = buildSkillsDist(root, {
       outDir,
       skills: selectedSkills.length > 0 ? selectedSkills : undefined,
       changedSince,
       changedSincePrevTag,
+      publishedTags,
       validate,
     });
     const readmeSync = syncReadmeVersion

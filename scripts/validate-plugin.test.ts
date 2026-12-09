@@ -492,7 +492,87 @@ describe("validate-plugin and build-dist", () => {
       env: gitEnv,
       stdio: "ignore",
     });
+    execFileSync("git", ["tag", "v0.3.0"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["tag", "v0.2.0-01"], { cwd: repo, env: gitEnv, stdio: "ignore" });
     assert.deepEqual(detectChangedSkills(repo, "v0.2.0").skills, ["alpha", "beta"]);
+
+    // Subsequent CI-only release tag v0.3.1 after unpublished v0.3.0 (with invalid v0.2.0-01 present):
+    // without publishedTags, v0.3.0 would swallow alpha+beta; with publishedTags: ["v0.2.0"], both publish!
+    writeFileSync(path.join(repo, "CHANGELOG.md"), "## [0.3.1]\n- Fix release workflow\n");
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "v0.3.1"], {
+      cwd: repo,
+      env: gitEnv,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["tag", "v0.3.1"], { cwd: repo, env: gitEnv, stdio: "ignore" });
+    assert.equal(findPreviousReleaseTag(repo), "v0.3.0");
+    assert.equal(findPreviousReleaseTag(repo, ["v0.2.0", "v0.2.0-01"]), "v0.2.0");
+    const recoveredDist = buildSkillsDist(repo, {
+      outDir: path.join(tmp, "repo-recovered-out"),
+      changedSincePrevTag: true,
+      publishedTags: ["v0.2.0"],
+      validate: true,
+    });
+    assert.equal(recoveredDist.baseRef, "v0.2.0");
+    assert.deepEqual(
+      recoveredDist.archives.map((a) => a.skill),
+      ["alpha", "beta"],
+    );
+    assert.throws(
+      () => syncSkillReleaseLinks(repo, "0.2.0-01", ["beta"]),
+      /Invalid SemVer release version/,
+    );
+
+    const publishedTagsPath = path.join(tmp, "published-tags.txt");
+    writeFileSync(publishedTagsPath, "v0.2.0\nv0.2.0-01\n");
+    const cliRecovered = JSON.parse(
+      execFileSync(
+        "node",
+        [
+          "scripts/build-dist.ts",
+          "--skills",
+          "--root",
+          repo,
+          "--out-dir",
+          path.join(tmp, "repo-recovered-cli"),
+          "--changed-since-prev-tag",
+          "--published-tags-file",
+          publishedTagsPath,
+          "--validate",
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { baseRef: string; archives: Array<{ skill: string }> };
+    assert.equal(cliRecovered.baseRef, "v0.2.0");
+    assert.deepEqual(
+      cliRecovered.archives.map((a) => a.skill),
+      ["alpha", "beta"],
+    );
+
+    // Symlinked repo output ancestor and symlinked README.md are both refused
+    const symOutRepo = path.join(tmp, "sym-out-repo");
+    const outsideTarget = path.join(tmp, "outside-target");
+    mkdirSync(path.join(symOutRepo, "skills", "alpha"), { recursive: true });
+    mkdirSync(outsideTarget, { recursive: true });
+    writeFileSync(
+      path.join(symOutRepo, "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Alpha.\n---\n# Alpha\n",
+    );
+    symlinkSync(outsideTarget, path.join(symOutRepo, "dist"));
+    assert.throws(
+      () => buildSkillArchive(symOutRepo, "alpha"),
+      /Refusing symlink path in repository output target/,
+    );
+    writeFileSync(
+      path.join(outsideTarget, "README.md"),
+      "| `alpha` | <!-- skill-download:alpha --> *(ext)* |\n",
+    );
+    symlinkSync(path.join(outsideTarget, "README.md"), path.join(symOutRepo, "README.md"));
+    assert.throws(
+      () => syncSkillReleaseLinks(symOutRepo, "0.2.0", ["alpha"]),
+      /Refusing symlink path in repository output target/,
+    );
 
     mkdirSync(path.join(repo, "skills", "gamma"), { recursive: true });
     writeFileSync(
@@ -548,6 +628,7 @@ describe("validate-plugin and build-dist", () => {
       ["scripts/build-dist.ts", "--validate"],
       ["scripts/build-dist.ts", "--skills", "--out", path.join(tmp, "x.zip")],
       ["scripts/build-dist.ts", "--skills", "--skill", "design-md", "--changed-since-prev-tag"],
+      ["scripts/build-dist.ts", "--skills", "--published-tags-file", publishedTagsPath],
     ]) {
       assert.throws(
         () => execFileSync("node", badArgs, { stdio: "pipe" }),
