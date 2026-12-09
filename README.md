@@ -114,12 +114,13 @@ User-facing workflow skills guide each stage of the design-engineering lifecycle
 
 | Skill | When to Use | Outcome |
 | :--- | :--- | :--- |
+| **`pds-workspace`** | Inspecting or configuring where Pro Designer stores themes, case suites, and visual prototypes | Resolved `themesDir` / `casesDir` / `prototypesDir` cascade (`.pro-designer.json`, `.pro-designer/config.json`, or `~/.config/pro-designer/config.json`), asset discovery, and `.gitignore` status check |
 | **`pds-design-distiller`** | Learning from an existing graphic poster, screenshot, or website and blending in your own direction | Distilled philosophy thesis, measured palette/layout telemetry, and a derivative theme seed ready for tuning (never pixel-cloning) |
 | **`pds-theme-explorer`** | Starting a visual direction from scratch, tuning moodboards/colors, or stress-testing themes across media | Moodboard exploration, interactive Oklch studio, and converged multi-medium probe cases |
-| **`pds-case-builder`** | Adding custom visual benchmarks tailored to your brand or product medium | Reusable project-local Case Suite Skills covering Web, print poster, motion, or 3D |
-| **`pds-theme-compiler`** | Packaging an approved exploration into a clean, reusable theme artifact | Standalone Theme Skill with Google Labs `DESIGN.md`, tokens, design rules, and a 16:9 visual palette card |
-| **`pds-visual-prototyper`** | Previewing real pages/components in a target repo without altering app logic | Framework-matched visual prototypes rendered with mounted theme tokens |
-| **`pds-handoff`** | Freezing an approved prototype for production implementation | Multi-viewport screenshots and a structured, verified `HANDOFF.md` spec |
+| **`pds-case-builder`** | Adding custom visual benchmarks tailored to your brand or product medium | Reusable Case Suite Skills stored at your configured `casesDir` covering Web, print poster, motion, or 3D |
+| **`pds-theme-compiler`** | Packaging an approved exploration into a clean, reusable theme artifact | Standalone Theme Skill with Google Labs `DESIGN.md`, tokens, design rules, and a 16:9 visual palette card saved to your configured `themesDir` |
+| **`pds-visual-prototyper`** | Creating a long-lived visual contract outside production `src/` without anchoring app logic | Stack-pragmatic visual prototypes isolated in `prototypesDir` (e.g., `design/prototypes/`) consuming Theme Skill tokens |
+| **`pds-handoff`** | Freezing an approved prototype for production implementation | Multi-viewport screenshots and a structured, verified `HANDOFF.md` spec under `.pro-designer/handoff/` |
 
 ### Craft Skills (On-Demand Instruments)
 
@@ -131,6 +132,13 @@ Functional craft skills execute **objective design-engineering calculations and 
 | **`oklch-color-ops`** | Solving contrast targets mathematically or auditing existing CSS colors | Hue-locked APCA/WCAG lightness solving, tonal ramp & semantic token derivation, uniform-lightness data-viz palettes, and perceptual CSS color clustering |
 | **`accessibility-audit`** | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, color-blindness confusion checks, photosensitive flash checks, and live DOM inspection for targets, focus visibility, and text sizing |
 | **`design-md`** | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` documents, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
+
+### Storage & Workspace Configuration
+
+Pro Designer separates **ephemeral scratchpads** from **long-lived design contracts**:
+
+- **`.pro-designer/` (ephemeral scratchpad):** holds exploration drafts (`workspace/`), temporary Step 5 -> 6 handoff bundles (`handoff/`), and optional untracked repo-local `config.json`. Skills never edit `.gitignore` automatically; if `.pro-designer/` is unignored in a Git repo, skills remind you after finishing to add `.pro-designer/` to `.gitignore` or `.git/info/exclude`.
+- **Long-lived contracts (customizable via `pds-workspace`):** `themesDir`, `casesDir`, and `prototypesDir` (isolated outside `src/`, e.g., `design/prototypes/`) can be configured per repo in `.pro-designer.json` (team-shared), `.pro-designer/config.json` (local untracked), `~/.config/pro-designer/config.json` (zero-trace global), or custom `--config <path>` files.
 
 ## Supported Clients & Installation
 
@@ -148,7 +156,7 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 **Installing on Recommended Clients:**
 
 1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.2.0.zip`) using your host's plugin manager.
-2. Once installed, all 6 `pds-*` workflow skills and 4 craft skills are discovered automatically.
+2. Once installed, all 7 `pds-*` workflow skills and 4 craft skills are discovered automatically.
 3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
 
 ### Claude Code (Not Currently Recommended)
@@ -180,6 +188,7 @@ If you still want to try Pro Designer in Claude Code before native Agent Plugins
 
 | Goal | Example Prompt |
 | :--- | :--- |
+| **Configure storage directories** | *"Use `pds-workspace` to set `themesDir` to `design/themes`, `casesDir` to `design/cases`, and `prototypesDir` to `design/prototypes` in `.pro-designer.json`."* |
 | **Distill an existing reference into a new theme** | *"Study this Swiss exhibition poster (or `https://example.com`) using `pds-design-distiller`, keep its whitespace and ink-weight discipline, shift the accent toward teal on dark charcoal, and open the theme studio."* |
 | **Explore a new aesthetic from scratch** | *"Use `pds-theme-explorer` to create an editorial warm-paper and vermilion theme, generate a moodboard, and open the palette studio."* |
 | **Build custom test cases** | *"Use `pds-case-builder` to create a custom Case Suite targeting dark fintech dashboards and crisp editorial posters."* |

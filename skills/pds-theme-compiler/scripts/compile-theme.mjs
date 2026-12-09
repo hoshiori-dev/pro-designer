@@ -116,6 +116,36 @@ function refuseSymlinkTarget(targetPath) {
   }
 }
 
+function isRelativePathEscaping(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
+function inferProjectRootFromWorkspace(wsDir) {
+  const segs = path.resolve(wsDir).split(path.sep);
+  const pdIdx = segs.lastIndexOf(".pro-designer");
+  if (pdIdx <= 0) return null;
+  return segs.slice(0, pdIdx).join(path.sep) || path.sep;
+}
+
+function assertSafeOutputDirs(wsDir, outDir) {
+  // Refuse symlinked outDir, parent themesDir, tokens/, visuals/, and symlink ancestors in project root
+  refuseSymlinkTarget(path.dirname(path.resolve(outDir)));
+  const projRoot = inferProjectRootFromWorkspace(wsDir);
+  if (projRoot) {
+    const rel = path.relative(projRoot, outDir);
+    if (!isRelativePathEscaping(rel)) {
+      let cursor = projRoot;
+      for (const seg of rel.split(path.sep).filter(Boolean)) {
+        cursor = path.join(cursor, seg);
+        refuseSymlinkTarget(cursor);
+      }
+    }
+  }
+  refuseSymlinkTarget(outDir);
+  refuseSymlinkTarget(path.join(outDir, "tokens"));
+  refuseSymlinkTarget(path.join(outDir, "visuals"));
+}
+
 function buildThemeCss(palette) {
   validateRequiredRoleMap(palette?.roles, "roles");
   if (palette.polarity === "dual") {
@@ -645,6 +675,7 @@ function main() {
     compiledPaletteJson = `${JSON.stringify(compiledPalette, null, 2)}\n`;
     themeCss = buildThemeCss(palette);
     designMd = buildDesignMd(themeName, palette, decisionsText, hasPaletteSpec);
+    assertSafeOutputDirs(wsDir, outDir);
     for (const target of [
       path.join(outDir, "tokens", "palette.json"),
       path.join(outDir, "tokens", "theme.css"),
@@ -663,6 +694,32 @@ function main() {
 
   mkdirSync(path.join(outDir, "tokens"), { recursive: true });
   mkdirSync(path.join(outDir, "visuals"), { recursive: true });
+
+  const realOutDir = realpathSync(outDir);
+  const inferredProjRoot = inferProjectRootFromWorkspace(wsDir);
+  if (inferredProjRoot) {
+    const relOut = path.relative(inferredProjRoot, path.resolve(outDir));
+    if (!isRelativePathEscaping(relOut)) {
+      const realProjRoot = realpathSync(inferredProjRoot);
+      if (realOutDir !== realProjRoot && !realOutDir.startsWith(`${realProjRoot}${path.sep}`)) {
+        process.stderr.write(
+          `compile-theme error: output directory resolved outside project root (${outDir}).\n`,
+        );
+        process.exit(1);
+      }
+    }
+  }
+  const realTokensDir = realpathSync(path.join(outDir, "tokens"));
+  const realVisualsDir = realpathSync(path.join(outDir, "visuals"));
+  if (
+    realTokensDir !== path.join(realOutDir, "tokens") ||
+    realVisualsDir !== path.join(realOutDir, "visuals")
+  ) {
+    process.stderr.write(
+      `compile-theme error: output subdirectories resolved outside outDir (${outDir}).\n`,
+    );
+    process.exit(1);
+  }
 
   writeFileSync(path.join(outDir, "tokens", "palette.json"), compiledPaletteJson);
   writeFileSync(path.join(outDir, "tokens", "theme.css"), themeCss);

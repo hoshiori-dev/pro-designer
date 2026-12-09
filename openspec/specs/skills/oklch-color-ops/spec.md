@@ -23,3 +23,12 @@ Executes deterministic Oklch color engineering on explicit anchor colors or exis
 
 - **WHEN** `color-ops.mjs audit-css --dir <dir>` scans a codebase with near-identical grays
 - **THEN** it groups those literals into `ΔE_ok` clusters with file counts for designer sign-off
+
+### Requirement: Configured Theme Discovery
+
+`oklch-color-ops` SHALL consult `pds-workspace` to discover active `.pro-designer/workspace/palette.json` or Theme Skills under resolved `themesDir` when no explicit palette path is provided.
+
+#### Scenario: Discovering active theme tokens via pds-workspace
+
+- **WHEN** `oklch-color-ops` checks the project's color source of truth without an explicit `--palette` path
+- **THEN** it consults `pds-workspace` for `.pro-designer/workspace/` and resolved `themesDir` before running `scripts/color-ops.mjs`

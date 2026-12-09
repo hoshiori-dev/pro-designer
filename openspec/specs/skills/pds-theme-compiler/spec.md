@@ -32,3 +32,12 @@ Distills a mature `.pro-designer/workspace/` into a portable, zero-boilerplate T
 
 - **WHEN** `pds-theme-compiler` completes theme compilation and palette card rendering
 - **THEN** it delegates `DESIGN.md` validation to `design-md` and verifies package isolation via `scripts/compile-theme.mjs --verify-only` without referencing `${PLUGIN_ROOT}` or `design-md/scripts/`
+
+### Requirement: Customizable Theme Storage Location
+
+`pds-theme-compiler` SHALL consult `pds-workspace` to resolve `themesDir` and SHALL confirm the output directory with the designer before first compilation when `themesDir` is `unset`.
+
+#### Scenario: Resolving themesDir via pds-workspace before compilation
+
+- **WHEN** `pds-theme-compiler` compiles `.pro-designer/workspace/` with `themesDir` configured as `design/themes`
+- **THEN** it compiles `<themesDir>/<theme-name>/` without prompting for a default output path

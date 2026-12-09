@@ -9,7 +9,7 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 - **Mid-tier model floor:** Author shipped skills for mid-tier models (Sonnet / GPT-5 mini / Gemini Flash); keep procedures clear without over-choreographing judgements.
 - **Non-interactive CLI contracts:** Shipped scripts accept flags only, emit bounded JSON to `stdout` (<=10k chars), write errors with fixes to `stderr`, and exit `0`/`1`/`2`. `SKILL.md` invokes bundled scripts strictly via skill-root relative `scripts/` paths with skill-level delegation (reserving `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` for optional `mcp.json` stdio entries, never in `mcp.json#command`).
 - **Reversibility & authority:** Act alone only on reversible local edits. Never push, bump `plugin.json#version`, tag, release, weaken checks, or retry refused actions without explicit human approval. Use Conventional Commits with zero AI attribution.
-- **Directory map:** `skills/` (6 `pds-*` workflow skills + 4 functional craft skills) | `openspec/specs/` (1-to-1 component specs) | `scripts/` (TypeScript validators & dist builder) | `.agents/knowledge/` (on-demand guides).
+- **Directory map:** `skills/` (7 `pds-*` workflow skills + 4 functional craft skills) | `openspec/specs/` (1-to-1 component specs) | `scripts/` (TypeScript validators & dist builder) | `.agents/knowledge/` (on-demand guides).
 
 ## Premises
 
