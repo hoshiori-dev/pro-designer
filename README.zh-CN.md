@@ -159,6 +159,27 @@ Pro Designer 严格遵循开放的 **Agent Plugins v1.0.0** 规范，不依赖�
 2. 安装完成后，宿主会自动加载全部 7 个 `pds-*` 工作流技能与 4 个 Craft 技能。
 3. 使用自然语言描述设计任务，或直接点名某个 `pds-*` 技能即可开始。
 
+### 单体技能发行包（单技能 / Gemini 网页版导入）
+
+自 `v0.2.0` 之后每次发版时，除完整的 `pro-designer-<version>.zip` 插件归档外，GitHub Release 还会为本次发生变更的每个技能单独附带一个 `<skill-name>.zip`（压缩包根目录直接为 `SKILL.md`）。
+
+> [!NOTE]
+> **Gemini 网页版（`gemini.google.com`）兼容性提示：** Gemini 网页端（**自定义 -> 技能 -> 上传**）不支持导入包含可执行脚本（`scripts/*.mjs`）的技能压缩包。目前仅无脚本的技能（`pds-case-builder`、`pds-visual-prototyper`）可直接上传至 Gemini 网页版；其余 9 个包含 `scripts/*.mjs` 的技能需在具备本地 Node.js 执行能力的客户端（如 Antigravity、Codex 等）中使用。
+
+| 技能 | 包内内容 | Gemini 网页版导入 | 最新单体发行包 |
+| :--- | :--- | :--- | :--- |
+| **`pds-workspace`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:pds-workspace --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-design-distiller`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:pds-design-distiller --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-theme-explorer`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:pds-theme-explorer --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-case-builder`** | `SKILL.md` + `assets/*.md` | **支持导入**（无脚本） | <!-- skill-download:pds-case-builder --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-theme-compiler`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:pds-theme-compiler --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-visual-prototyper`** | `SKILL.md` | **支持导入**（无脚本） | <!-- skill-download:pds-visual-prototyper --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`pds-handoff`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:pds-handoff --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`typography-mechanics`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:typography-mechanics --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`oklch-color-ops`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:oklch-color-ops --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`accessibility-audit`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:accessibility-audit --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+| **`design-md`** | `SKILL.md` + `scripts/*.mjs` | 不支持（包含脚本 `scripts/*.mjs`） | <!-- skill-download:design-md --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(随下个版本发布)* |
+
 ### 关于 Claude Code（当前暂不推荐）
 
 > [!WARNING]

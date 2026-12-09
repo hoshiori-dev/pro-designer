@@ -159,6 +159,27 @@ Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly wit
 2. Once installed, all 7 `pds-*` workflow skills and 4 craft skills are discovered automatically.
 3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
 
+### Standalone Skill Releases (Single-Skill / Gemini Web App)
+
+Starting after `v0.2.0`, every tagged GitHub Release also attaches standalone `<skill-name>.zip` archives (with `SKILL.md` directly at each archive root) for each skill changed since the previous release, alongside the full `pro-designer-<version>.zip` plugin package.
+
+> [!NOTE]
+> **Gemini Web App (`gemini.google.com`) compatibility:** The Gemini web app (**Customize -> Skills -> Upload**) rejects skill ZIP packages containing executable Node.js scripts (`scripts/*.mjs`). Only script-free skills (`pds-case-builder`, `pds-visual-prototyper`) can be imported into the Gemini web app directly; the 9 script-backed skills require a local Node.js-capable Agent Skills host (Antigravity, Codex, etc.).
+
+| Skill | Archive Contents | Gemini Web App Import | Latest Skill Release |
+| :--- | :--- | :--- | :--- |
+| **`pds-workspace`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:pds-workspace --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-design-distiller`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:pds-design-distiller --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-theme-explorer`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:pds-theme-explorer --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-case-builder`** | `SKILL.md` + `assets/*.md` | **Supported** (no scripts) | <!-- skill-download:pds-case-builder --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-theme-compiler`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:pds-theme-compiler --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-visual-prototyper`** | `SKILL.md` | **Supported** (no scripts) | <!-- skill-download:pds-visual-prototyper --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`pds-handoff`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:pds-handoff --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`typography-mechanics`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:typography-mechanics --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`oklch-color-ops`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:oklch-color-ops --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`accessibility-audit`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:accessibility-audit --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+| **`design-md`** | `SKILL.md` + `scripts/*.mjs` | Not supported (contains `scripts/*.mjs`) | <!-- skill-download:design-md --> [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) *(next release)* |
+
 ### Claude Code (Not Currently Recommended)
 
 > [!WARNING]
