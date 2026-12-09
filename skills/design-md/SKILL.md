@@ -30,24 +30,26 @@ Create, validate, compare, and export compliant Google Labs `DESIGN.md` specific
 
 ## Procedure
 
+Resolve all `--file`, `--palette`, and `--out` arguments to absolute project or theme paths before running `node scripts/design-md.mjs` (commands execute from the skill root):
+
 1. Scaffold a clean baseline if starting from scratch or an existing `palette.json`:
    ```bash
    node scripts/design-md.mjs scaffold \
      --name "<Theme Name>" \
-     --out DESIGN.md \
-     --palette tokens/palette.json
+     --out <project-root>/DESIGN.md \
+     --palette <abs-theme-dir>/tokens/palette.json
    ```
 2. Validate structure, YAML keys, token references (`{path.to.token}`), component contrast, heading sequence, and `@`-references offline:
    ```bash
-   node scripts/design-md.mjs lint --file DESIGN.md
+   node scripts/design-md.mjs lint --file <project-root>/DESIGN.md
    ```
-   (When online and requested, cross-check with `npx -p @google/design.md designmd lint DESIGN.md`.)
+   (When online and requested, cross-check with `npx -p @google/design.md designmd lint <project-root>/DESIGN.md`.)
 3. Compare versions for regressions or export tokens (`dtcg`, `css-tailwind`, `json-tailwind`, `css-vars`):
    ```bash
    node scripts/design-md.mjs export \
-     --file DESIGN.md \
+     --file <project-root>/DESIGN.md \
      --format css-tailwind \
-     --out theme.css
+     --out <project-root>/theme.css
    ```
 
 Done when: `design-md.mjs lint --file <DESIGN.md>` exits `0` with `0` errors and `0` `broken-ref` warnings.

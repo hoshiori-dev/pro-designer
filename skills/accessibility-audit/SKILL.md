@@ -11,11 +11,11 @@ Measure objective readability, color-vision deficiency (CVD) separation, and mot
 
 ## Procedure
 
-1. **Select medium-appropriate checks using [a11y-audit.mjs](scripts/a11y-audit.mjs)** (`--help` for flags):
+1. **Select medium-appropriate checks using [a11y-audit.mjs](scripts/a11y-audit.mjs)** (`--help` for flags; pass absolute project paths for file arguments since commands run from the skill root):
    - **Palette & CVD audit (`palette`, all media):** evaluate `.pro-designer/workspace/palette.json` or `tokens/palette.json` for APCA Lc / WCAG 2.1 contrast and simulate Protanopia, Deuteranopia, Tritanopia, and Achromatopsia to flag collapsing role pairs:
      ```bash
      node scripts/a11y-audit.mjs palette \
-       --palette .pro-designer/workspace/palette.json --medium web
+       --palette <project-root>/.pro-designer/workspace/palette.json --medium web
      ```
    - **Motion & caption audit (`motion`, `motion`/`3d`/`web`):** verify flash frequency vs. luminance delta against WCAG 2.3.1 (`<= 3 flashes/s` or `< 0.10` luma delta) and caption reading speed (`<= 15 chars/s`).
    - **Live DOM audit (`dom`, `web` or `3d` canvas):** when Playwright Chromium is installed, verify live interactive target boxes (`>= 24x24px`) for `web` or `<canvas>` accessible labels for `3d`; skip irrelevant DOM widget checks on static `poster` deliverables. (If Playwright Chromium is unavailable, mark `dom` as unverified rather than guessing contrast from source text.)

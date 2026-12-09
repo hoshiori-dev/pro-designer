@@ -24,19 +24,19 @@ Done when: `.pro-designer/workspace/moodboard.png` exists and is approved by the
 
 ## Step 2: Oklch Baseline & Serverless Studio
 
-1. **(Scratch moodboards only—skip if `palette.json` was already seeded by `pds-design-distiller`):** run [palette-engine.mjs](scripts/palette-engine.mjs) (`--help` for flags) to cluster `moodboard.png` in Oklch space and write `.pro-designer/workspace/palette.json`:
+1. **(Scratch moodboards only—skip if `palette.json` was already seeded by `pds-design-distiller`):** resolve workspace paths to absolute `<project-root>` paths before running [palette-engine.mjs](scripts/palette-engine.mjs) (`--help` for flags, since commands run from the skill root) to cluster `moodboard.png` in Oklch space and write `.pro-designer/workspace/palette.json`:
 
    ```bash
    node scripts/palette-engine.mjs extract \
-     --image .pro-designer/workspace/moodboard.png \
-     --out .pro-designer/workspace/palette.json
+     --image <project-root>/.pro-designer/workspace/moodboard.png \
+     --out <project-root>/.pro-designer/workspace/palette.json
    ```
 2. **Single-polarity default:** keep `polarity: "single"` unless the designer explicitly asks for dual Light/Dark web modes (`--polarity dual`).
 3. Compile the serverless interactive studio via [build-studio.mjs](scripts/build-studio.mjs):
 
    ```bash
    node scripts/build-studio.mjs \
-     --workspace .pro-designer/workspace
+     --workspace <project-root>/.pro-designer/workspace
    ```
 
    Open or return the local path to `.pro-designer/workspace/studio.html` immediately; never start a persistent HTTP server.
@@ -52,7 +52,7 @@ Done when: `palette.json` passes `palette-engine.mjs validate` and `studio.html`
 
    ```bash
    node scripts/build-workbench.mjs \
-     --workspace .pro-designer/workspace
+     --workspace <project-root>/.pro-designer/workspace
    ```
 4. **Bidirectional loop:**
    - Palette fails under a real case -> update `palette.json` (and re-run `recompute` / `build-workbench.mjs`).
