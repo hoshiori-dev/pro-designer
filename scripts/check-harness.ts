@@ -20,6 +20,7 @@ const REQUIRED_PATHS = [
   ".devcontainer/devcontainer.json",
   ".devcontainer/setup.sh",
   ".agents/knowledge/environment.md",
+  ".agents/knowledge/harness-decisions.md",
   ".agents/knowledge/skill-quality.md",
   ".agents/knowledge/verification.md",
   ".agents/knowledge/checks.md",
