@@ -221,20 +221,63 @@ ensure_node_and_bashrc() {
   fi
 }
 
+remove_corepack_pnpm_shims() {
+  local bin_dir="$1"
+  [ -d "$bin_dir" ] || return 0
+  local name target link_target size
+  for name in pnpm pnpx pn pnx; do
+    target="${bin_dir}/${name}"
+    if [ -L "$target" ]; then
+      link_target="$(readlink "$target" 2>/dev/null || true)"
+      case "$link_target" in
+        *corepack*)
+          rm -f "$target"
+          ;;
+      esac
+    elif [ -f "$target" ]; then
+      size="$(wc -c < "$target" 2>/dev/null || printf '0')"
+      if [ "$size" -lt 4096 ] && grep -q 'corepack' "$target" 2>/dev/null; then
+        rm -f "$target"
+      fi
+    fi
+  done
+}
+
 ensure_pnpm() {
   local current_pnpm
   current_pnpm="$(pnpm_config_manage_package_manager_versions=false pnpm -v 2>/dev/null || true)"
   if [ "${current_pnpm%%.*}" = "$PNPM_MAJOR" ]; then
     return 0
   fi
-  local global_prefix
+  local global_prefix=""
   global_prefix="$(npm prefix -g 2>/dev/null || true)"
-  if [ -n "$global_prefix" ] && [ -w "$global_prefix" ] && { [ ! -e "$global_prefix/lib" ] || [ -w "$global_prefix/lib" ]; }; then
+  global_prefix="${global_prefix%/}"
+  local is_non_system_writable=0
+  if [ -n "$global_prefix" ]; then
+    case "$global_prefix" in
+      /usr|/usr/local) ;;
+      *)
+        if [ -w "$global_prefix" ] && { [ ! -e "$global_prefix/lib" ] || [ -w "$global_prefix/lib" ]; }; then
+          is_non_system_writable=1
+        fi
+        ;;
+    esac
+  fi
+
+  if [ "$is_non_system_writable" -eq 1 ]; then
+    remove_corepack_pnpm_shims "${global_prefix}/bin"
     npm install --global --no-fund --no-audit "pnpm@${PNPM_MAJOR}"
   else
+    remove_corepack_pnpm_shims "${HOME}/.local/bin"
     npm install --global --prefix "$HOME/.local" --no-fund --no-audit "pnpm@${PNPM_MAJOR}"
   fi
   hash -r
+  current_pnpm="$(pnpm_config_manage_package_manager_versions=false pnpm -v 2>/dev/null || true)"
+  if [ "${current_pnpm%%.*}" != "$PNPM_MAJOR" ]; then
+    printf 'Expected pnpm major %s on PATH after install, got: %s (resolved: %s)\n' \
+      "$PNPM_MAJOR" "${current_pnpm:-none}" "$(command -v pnpm 2>/dev/null || echo 'not found')" >&2
+    return 1
+  fi
 }
 
 ensure_uv_tools() {
