@@ -21,3 +21,7 @@ Read this when changing a check, hook, or CI workflow, or when a gate fails.
 
 - Never weaken a check, lower a budget, add `--no-verify`, or edit test expectations to hide a failure. When a gate blocks, fix the root cause or propose a gate change to a human maintainer first.
 - Agents may propose edits to check configurations (`biome.json`, `tsconfig.json`, `.pre-commit-config.yaml`, `.github/workflows/checks.yml`, `scripts/validate-plugin.ts`) only after explicit human approval.
+
+## Toolchain Pinning
+
+CI tool pins live in `.github/workflows/checks.yml` (mirrored in `.github/workflows/release.yml`); the devcontainer pins its features in `.devcontainer/devcontainer.json`; cloud environments read CI pins from `.github/workflows/checks.yml` via `.agents/environment.json` and `.agents/setup_environment.sh`. When one changes, check the others.
