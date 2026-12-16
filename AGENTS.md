@@ -15,12 +15,13 @@ Cross-framework design engineering Agent Plugin following Agent Plugins v1.0.0 (
 
 - **Likely to change:** single maintainer; human checks between tasks; goals statable before work starts; multi-year maintenance horizon; portable v1.0.0 baseline only.
 - **Deferred intentionally:** client-specific adapters (`.claude-plugin/`, `com.*`, `mcp_config.json`) are omitted while targeting the v1.0.0 portable floor; revisit if an unadapted target client fails to load the root package.
-- **Stable conditions:** see [environment](.agents/knowledge/environment.md) and [skill-quality](.agents/knowledge/skill-quality.md).
+- **Stable conditions & rationales:** see [harness-decisions](.agents/knowledge/harness-decisions.md), [environment](.agents/knowledge/environment.md), and [skill-quality](.agents/knowledge/skill-quality.md).
 
 ## When To Read What
 
 | Situation                                                               | Read                                                                     |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Checking or changing the harness itself, or when a premise moves        | [.agents/knowledge/harness-decisions.md](.agents/knowledge/harness-decisions.md) |
 | Configuring tools, credentials, or read-only control-plane files        | [.agents/knowledge/environment.md](.agents/knowledge/environment.md)     |
 | Authoring, pruning, or evaluating shipped or internal skills            | [.agents/knowledge/skill-quality.md](.agents/knowledge/skill-quality.md) |
 | Verifying changes, debugging checks, or checking MCP/script smoke rules | [.agents/knowledge/verification.md](.agents/knowledge/verification.md)   |
