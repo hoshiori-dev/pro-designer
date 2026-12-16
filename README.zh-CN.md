@@ -39,7 +39,7 @@ Pro Designer 遵循开放的 [Agent Plugins v1.0.0](https://agent-plugins.org) �
 
 ### Codex
 
-在 Codex 插件管理器中直接添加仓库地址 `https://github.com/hoshiori-dev/pro-designer`，或从 [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) 下载 `pro-designer-0.3.0.zip` 压缩包导入。
+在 Codex 插件管理器中直接添加仓库地址 `https://github.com/hoshiori-dev/pro-designer`，或从 [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) 下载 `pro-designer-<version>.zip` 压缩包导入。
 （本仓库仅提供便携式根目录 `plugin.json`，刻意未包含 `.agents/plugins/marketplace.json` 清单。）
 
 ### Antigravity

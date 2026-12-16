@@ -39,7 +39,7 @@ Once installed, all seven `pds-*` workflow skills and four craft skills load aut
 
 ### Codex
 
-Install Pro Designer in Codex's plugin manager directly from `https://github.com/hoshiori-dev/pro-designer`, or download `pro-designer-0.3.0.zip` from [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) and import the archive.
+Install Pro Designer in Codex's plugin manager directly from `https://github.com/hoshiori-dev/pro-designer`, or download `pro-designer-<version>.zip` from [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) and import the archive.
 (Pro Designer ships a portable root `plugin.json` without a `.agents/plugins/marketplace.json` catalog.)
 
 ### Antigravity
