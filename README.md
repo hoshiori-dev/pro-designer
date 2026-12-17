@@ -215,8 +215,7 @@ flowchart LR
 | [`accessibility-audit`](skills/accessibility-audit/SKILL.md) | Standalone or during Explore / Prototype / Handoff | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, 4-mode CVD confusion checks, photosensitive flash checks, and live Playwright DOM target/focus inspection |
 | [`design-md`](skills/design-md/SKILL.md) | Standalone or during Compile | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` files, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
 
-<details>
-<summary>Development &amp; Contributing</summary>
+## Development & Contributing
 
 Contributor rules, harness constraints, and the OpenSpec workflow live in [AGENTS.md](https://github.com/hoshiori-dev/pro-designer/blob/main/AGENTS.md).
 Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
@@ -226,8 +225,6 @@ Run the full repository validation suite locally with:
 ```bash
 just check
 ```
-
-</details>
 
 ## License
 

@@ -215,8 +215,7 @@ flowchart LR
 | [`accessibility-audit`](skills/accessibility-audit/SKILL.md) | 独立调用或在探索/原型/交付阶段调用 | 检查对比度、色盲区分度、闪烁风险或真实页面 DOM 合规性 | 输出 APCA/WCAG 矩阵、模拟四类色觉障碍混淆、检查光敏闪烁，并用 Playwright 巡检触控目标与焦点样式 |
 | [`design-md`](skills/design-md/SKILL.md) | 独立调用或在编译阶段调用 | 创建、校验、对比或导出 Google Labs `DESIGN.md` | 生成合规 `DESIGN.md` 骨架、离线校验 YAML/章节顺序/Token 与 `@` 引用、对比版本差异并导出 W3C DTCG / Tailwind CSS / CSS 变量 |
 
-<details>
-<summary>开发与贡献</summary>
+## 开发与贡献
 
 仓库贡献规范、Harness 约束与 OpenSpec 流程见 [AGENTS.md](https://github.com/hoshiori-dev/pro-designer/blob/main/AGENTS.md)。
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -226,8 +225,6 @@ flowchart LR
 ```bash
 just check
 ```
-
-</details>
 
 ## 开源协议
 
