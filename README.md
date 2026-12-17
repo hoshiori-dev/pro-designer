@@ -1,19 +1,13 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="Pro Designer" width="136" height="136" />
+<img src="assets/icon.png" alt="" width="128" height="128" />
 
 <h1>Pro Designer</h1>
 
-<p>
-  <strong>Cross-framework design engineering Agent Plugin</strong><br />
-  From moodboard exploration and perceptual Oklch palettes to compiled Theme Skills, isolated visual prototypes, and clean engineering handoffs.
-</p>
+<p><strong>Cross-framework design engineering: Oklch themes, isolated prototypes, and clean handoffs.</strong></p>
 
 <p>
-  <a href="https://agent-plugins.org"><img src="https://img.shields.io/badge/Agent_Plugins-v1.0.0-162133?style=flat-square" alt="Agent Plugins v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/version-0.3.0-4A5568?style=flat-square" alt="Version 0.3.0" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2B6CB0?style=flat-square" alt="Apache-2.0 License" /></a>
-  <img src="https://img.shields.io/badge/priority_hosts-Antigravity%20%C2%B7%20ChatGPT%20%C2%B7%20Codex-1E293B?style=flat-square" alt="Recommended Hosts: Antigravity, ChatGPT, Codex" />
+  <a href="https://agent-plugins.org"><img src="https://img.shields.io/badge/Agent_Plugins-v1.0.0-162133?style=flat-square" alt="" title="Agent Plugins v1.0.0" /></a>&nbsp;<a href="https://github.com/hoshiori-dev/pro-designer/releases"><img src="https://img.shields.io/github/v/release/hoshiori-dev/pro-designer?style=flat-square&color=4A5568" alt="" title="Latest release" /></a>&nbsp;<img src="https://img.shields.io/badge/clients-Codex%20%C2%B7%20Antigravity%20%C2%B7%20ChatGPT-1E293B?style=flat-square" alt="" title="Supported clients: Codex, Antigravity, ChatGPT" />&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2B6CB0?style=flat-square" alt="" title="Apache-2.0 License" /></a>
 </p>
 
 <p>
@@ -21,67 +15,150 @@
 </p>
 
 <p>
-  <a href="#when-to-use-pro-designer">When to Use</a> &nbsp;&middot;&nbsp;
-  <a href="#workflow-overview">Workflow</a> &nbsp;&middot;&nbsp;
+  <a href="#installation">Installation</a> &nbsp;&middot;&nbsp;
+  <a href="#entry-points--scenarios">Entry Points &amp; Scenarios</a> &nbsp;&middot;&nbsp;
+  <a href="#how-design-and-code-stay-separate">Design &amp; Code</a> &nbsp;&middot;&nbsp;
   <a href="#whats-included">What's Included</a> &nbsp;&middot;&nbsp;
-  <a href="#supported-clients--installation">Installation</a> &nbsp;&middot;&nbsp;
-  <a href="#quick-start-prompts">Quick Start</a>
+  <a href="#license">License</a>
 </p>
 
 </div>
 
 ---
 
-Pro Designer turns design direction into reproducible engineering artifacts without coupling visual craft to a single frontend framework or leaking aesthetic boilerplate into production code. Explore a visual direction interactively, package it into a portable Theme Skill, validate it on real UI prototypes, and hand off clear visual + token specs to engineering.
+Pro Designer is an Agent Plugin for visual design work before production code gets written.
+You start from a moodboard or an existing reference, tune light and dark Oklch palettes in a local browser studio, and compile your choices into a portable Theme Skill backed by a `DESIGN.md` spec and CSS tokens.
 
-## When to Use Pro Designer
+From there, you can test the theme in isolated UI prototypes outside `src/` and export multi-viewport screenshots alongside a `HANDOFF.md` spec.
+Because prototypes use static mock data and design tokens live in their own directory, the same workflow works whether your app runs on React, Vue, plain HTML, Remotion, or Three.js.
 
-<table>
-  <thead>
-    <tr>
-      <th width="50%">Best Fit When&hellip;</th>
-      <th width="50%">Skip When&hellip;</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>
-        <strong>Starting a new visual identity</strong> &mdash; Turn moodboards or creative briefs into balanced light/dark Oklch palettes, tonal ramps, and typographic scales before touching app code.
-      </td>
-      <td>
-        <strong>Fixing isolated bugs or typos</strong> &mdash; Everyday component fixes, copy edits, or single-token tweaks inside an established design system need no exploration loop.
-      </td>
-    </tr>
-    <tr>
-      <td>
-        <strong>Refreshing an app UI without risking logic</strong> &mdash; Test layouts and surface aesthetics inside isolated visual prototypes before committing changes to production routes and state.
-      </td>
-      <td>
-        <strong>Implementing backend or non-visual work</strong> &mdash; API endpoints, database migrations, infrastructure, and pure business logic fall outside visual design engineering.
-      </td>
-    </tr>
-    <tr>
-      <td>
-        <strong>Keeping multiple media coherent</strong> &mdash; Stress-test a theme across Web UI, print posters, motion graphics, and 3D scenes in parallel.
-      </td>
-      <td>
-        <strong>Enforcing an immutable brand kit</strong> &mdash; If colors, fonts, and component patterns are already locked down, use standalone craft checks only where needed.
-      </td>
-    </tr>
-    <tr>
-      <td>
-        <strong>Auditing typography, color, or accessibility</strong> &mdash; Run objective checks for APCA/WCAG contrast, color-vision safety, type scales, CJK/Latin metrics, and DOM targets anytime.
-      </td>
-      <td>
-        <strong>Expecting one-click automated rewrites</strong> &mdash; Craft instruments surface objective measurements and exact fix options without silently overriding your aesthetic choices.
-      </td>
-    </tr>
-  </tbody>
-</table>
+## Installation
 
-## Workflow Overview
+Pro Designer follows the open [Agent Plugins v1.0.0](https://agent-plugins.org) specification with no client-specific adapter directories.
+Once installed, all seven `pds-*` workflow skills and four craft skills load automatically.
 
-Pro Designer separates **aesthetic exploration**, **reusable theme packaging**, **isolated prototyping**, and **engineering handoff** into four focused stages, supported by reusable test cases and objective craft instruments:
+### Codex
+
+Install Pro Designer in Codex's plugin manager directly from `https://github.com/hoshiori-dev/pro-designer`, or download `pro-designer-<version>.zip` from [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases) and import the archive.
+(Pro Designer ships a portable root `plugin.json` without a `.agents/plugins/marketplace.json` catalog.)
+
+### Antigravity
+
+Install from the repository URL in one command:
+
+```bash
+agy plugin install https://github.com/hoshiori-dev/pro-designer
+```
+
+### ChatGPT & Other Agent Plugins Clients
+
+Add `https://github.com/hoshiori-dev/pro-designer` in your client's plugin manager, or import the `pro-designer-<version>.zip` archive from [GitHub Releases](https://github.com/hoshiori-dev/pro-designer/releases).
+
+### Standalone Skill Releases (Single-Skill / Gemini Web App)
+
+Every tagged GitHub Release also publishes standalone `<skill-name>.zip` packages (with `SKILL.md` at the archive root) for skills changed since the previous release.
+For skills that bundle Node.js helper scripts (`scripts/*.mjs`), releases include a `<skill-name>-gemini.zip` archive with `scripts/` removed so you can upload it directly in Gemini Web App (**Customize -> Skills -> Upload**).
+
+Because `scripts/` is stripped in `-gemini.zip`, local CLI commands referenced in `SKILL.md` won't run in Gemini Web App.
+Use the standard ZIP in a local client whenever you need script execution.
+
+| Skill | Standard ZIP (with scripts) | Gemini Web App ZIP (no scripts) | Native to Gemini Web App |
+| :--- | :--- | :--- | :--- |
+| **`pds-workspace`** | <!-- skill-download:pds-workspace --> [pds-workspace.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-workspace.zip) | <!-- skill-download-gemini:pds-workspace --> [pds-workspace-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-workspace-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`pds-design-distiller`** | <!-- skill-download:pds-design-distiller --> [pds-design-distiller.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-design-distiller.zip) | <!-- skill-download-gemini:pds-design-distiller --> [pds-design-distiller-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-design-distiller-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`pds-theme-explorer`** | <!-- skill-download:pds-theme-explorer --> [pds-theme-explorer.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-explorer.zip) | <!-- skill-download-gemini:pds-theme-explorer --> [pds-theme-explorer-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-explorer-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`pds-case-builder`** | <!-- skill-download:pds-case-builder --> [pds-case-builder.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-case-builder.zip) | <!-- skill-download-gemini:pds-case-builder --> [pds-case-builder.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-case-builder.zip) | **Yes** (script-free) |
+| **`pds-theme-compiler`** | <!-- skill-download:pds-theme-compiler --> [pds-theme-compiler.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-compiler.zip) | <!-- skill-download-gemini:pds-theme-compiler --> [pds-theme-compiler-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-compiler-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`pds-visual-prototyper`** | <!-- skill-download:pds-visual-prototyper --> [pds-visual-prototyper.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-visual-prototyper.zip) | <!-- skill-download-gemini:pds-visual-prototyper --> [pds-visual-prototyper.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-visual-prototyper.zip) | **Yes** (script-free) |
+| **`pds-handoff`** | <!-- skill-download:pds-handoff --> [pds-handoff.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-handoff.zip) | <!-- skill-download-gemini:pds-handoff --> [pds-handoff-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-handoff-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`typography-mechanics`** | <!-- skill-download:typography-mechanics --> [typography-mechanics.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/typography-mechanics.zip) | <!-- skill-download-gemini:typography-mechanics --> [typography-mechanics-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/typography-mechanics-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`oklch-color-ops`** | <!-- skill-download:oklch-color-ops --> [oklch-color-ops.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/oklch-color-ops.zip) | <!-- skill-download-gemini:oklch-color-ops --> [oklch-color-ops-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/oklch-color-ops-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`accessibility-audit`** | <!-- skill-download:accessibility-audit --> [accessibility-audit.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/accessibility-audit.zip) | <!-- skill-download-gemini:accessibility-audit --> [accessibility-audit-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/accessibility-audit-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+| **`design-md`** | <!-- skill-download:design-md --> [design-md.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/design-md.zip) | <!-- skill-download-gemini:design-md --> [design-md-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/design-md-gemini.zip) | No (bundles `scripts/*.mjs`; `-gemini.zip` strips scripts) |
+
+### Claude Code (Not Currently Recommended)
+
+> [!WARNING]
+> **Claude Code is not currently recommended for Pro Designer.**
+> Pro Designer targets the portable Agent Plugins v1.0.0 floor without maintaining client-specific adapters.
+> Claude Code uses its own plugin conventions and lacks the native visual studio and browser feedback flow available in Codex, Antigravity, and ChatGPT, so first-class support waits on alignment with the open specification.
+
+<details>
+<summary>Manual installation for Claude Code (unofficial)</summary>
+
+If you still want to run the skills in Claude Code, clone the repository and copy each skill directory intact into `~/.claude/skills/` (or project-local `.claude/skills/`):
+
+```bash
+git clone https://github.com/hoshiori-dev/pro-designer.git
+```
+
+```bash
+mkdir -p ~/.claude/skills
+```
+
+```bash
+cp -R pro-designer/skills/* ~/.claude/skills/
+```
+
+Keep each skill directory intact so `SKILL.md` resolves its bundled `scripts/` and `assets/` paths relative to the skill root.
+For moodboard generation in Claude Code, configure an image-generation MCP server or save `.pro-designer/workspace/moodboard.png` yourself.
+
+</details>
+
+### Requirements
+
+| Dependency | Status | Purpose |
+| :--- | :--- | :--- |
+| **Node.js `>= 20`** *(or Bun `>= 1.1`)* | Required | Runs the bundled design-engineering scripts |
+| **Playwright + Chromium** | Optional | Samples live sites and decodes non-PNG references in `pds-design-distiller`, exports 16:9 `palette-spec.png` cards in `pds-theme-compiler`, captures multi-viewport screenshots in `pds-handoff`, and runs live DOM checks in `accessibility-audit` |
+
+## Entry Points & Scenarios
+
+### Explicit Entry Points
+
+Invoke any skill by name in your prompt, or describe what you want and let the assistant pick the matching entry point:
+
+- **Workflow stages (`pds-*`):**
+  - `pds-workspace` — inspect or configure `themesDir`, `casesDir`, and `prototypesDir`
+  - `pds-design-distiller` — extract measured color, type, and layout signals from a poster, screenshot, or URL to seed a new theme
+  - `pds-theme-explorer` — start a visual direction from scratch with a moodboard, Oklch studio, and cross-medium cases
+  - `pds-case-builder` — build custom benchmark suites for Web, print poster, motion, or 3D
+  - `pds-theme-compiler` — compile an approved workspace into a standalone Theme Skill (`DESIGN.md`, tokens, and palette card)
+  - `pds-visual-prototyper` — build isolated UI prototypes outside `src/` using your mounted Theme Skill
+  - `pds-handoff` — capture multi-viewport screenshots and write a verified `HANDOFF.md` spec
+- **Standalone craft tools:**
+  - `typography-mechanics` — filter OFL fonts, compute fluid `clamp()` scales, align CJK/Latin fallback metrics, and generate specimens
+  - `oklch-color-ops` — solve hue-locked APCA/WCAG lightness, derive tonal ramps and chart palettes, and cluster legacy CSS colors
+  - `accessibility-audit` — check APCA/WCAG contrast matrices, color-vision deficiency safety, motion flash thresholds, and live DOM targets
+  - `design-md` — scaffold, lint, diff, and export Google Labs `DESIGN.md` files
+
+### Typical Scenarios
+
+| Goal | Example Prompt |
+| :--- | :--- |
+| **Configure storage directories** | *"Use `pds-workspace` to set `themesDir` to `design/themes`, `casesDir` to `design/cases`, and `prototypesDir` to `design/prototypes` in `.pro-designer.json`."* |
+| **Distill an existing reference** | *"Study this Swiss exhibition poster (or `https://example.com`) with `pds-design-distiller`, keep its whitespace and ink contrast, shift the accent toward teal on dark charcoal, and open the studio."* |
+| **Explore a theme from scratch** | *"Use `pds-theme-explorer` to create a warm-paper and vermilion editorial theme, generate a moodboard, and open the palette studio."* |
+| **Build custom benchmark cases** | *"Use `pds-case-builder` to create a Case Suite for dark fintech dashboards and print flyers."* |
+| **Package a Theme Skill** | *"The studio palette looks right — run `pds-theme-compiler` to compile it into a reusable Theme Skill with a compliant `DESIGN.md`."* |
+| **Lint or export `DESIGN.md`** | *"Use `design-md` to validate our `DESIGN.md` tokens and sections, then export a Tailwind `@theme` CSS file."* |
+| **Prototype a screen** | *"Use `pds-visual-prototyper` with my mounted theme to build an isolated visual prototype of our pricing and settings views."* |
+| **Generate an engineering handoff** | *"The desktop and mobile prototypes look good. Run `pds-handoff` to capture screenshots and write `HANDOFF.md`."* |
+| **Audit colors or live UI** | *"Check contrast, Protanopia/Deuteranopia safety, and 24px touch targets on `http://localhost:3000` with `accessibility-audit`."* |
+| **Set up type & CJK fallback** | *"Use `typography-mechanics` to shortlist geometric sans + CJK pairings and generate a `type-specimen.html` comparison."* |
+
+### When to Use vs. Skip
+
+| Best Fit When... | Skip When... |
+| :--- | :--- |
+| **Starting a new visual direction** — Turn moodboards or briefs into balanced light/dark Oklch palettes, tonal ramps, and type scales before writing app code. | **Fixing small UI bugs or copy** — Routine component fixes, typo edits, or single-token tweaks inside an existing system don't need an exploration loop. |
+| **Refreshing UI without touching app logic** — Validate layouts and surfaces in isolated visual prototypes before wiring production routes and state. | **Doing backend or non-visual work** — API endpoints, database migrations, infrastructure, and business logic sit outside visual design work. |
+| **Keeping multiple media coherent** — Test one theme across Web UI, print posters, motion graphics, and 3D scenes side by side. | **Enforcing a locked brand kit** — When colors, fonts, and components are already fixed, call the standalone craft checks directly when needed. |
+| **Auditing type, color, or accessibility** — Measure APCA/WCAG contrast, color-blindness separation, type scales, CJK/Latin metrics, and DOM targets anytime. | **Expecting silent automated rewrites** — Craft skills report exact measurements and fix options, leaving aesthetic decisions to you. |
+
+### Workflow
+
+Pro Designer splits **exploration**, **theme packaging**, **isolated prototyping**, and **engineering handoff** into four stages:
 
 ```mermaid
 flowchart LR
@@ -98,131 +175,56 @@ flowchart LR
 
 | Stage | Purpose | What Happens | Primary Output |
 | :--- | :--- | :--- | :--- |
-| **1. Explore** | Settle on colors, mood, and cross-medium feel | Starts from scratch with a moodboard or seeds from `pds-design-distiller` references + your twist, tunes in the palette studio, and probes Web, poster, motion, and 3D test cases. | Approved palette workspace, interactive studio, and converged test cases |
-| **2. Compile** | Turn decisions into a reusable asset | Distills the converged exploration into a portable Theme Skill anchored by a compliant Google Labs `DESIGN.md`, slim router `SKILL.md`, tokens, and a 16:9 spec card. | Standalone Theme Skill package ready to mount in any project |
-| **3. Prototype** | Verify the theme on real UI screens | Inspects your app's real styling stack and builds isolated, zero-business-logic visual prototypes using static mock data. | Interactive multi-viewport visual prototypes in the workspace |
-| **4. Handoff** | Deliver clear specs without code bloat | Captures desktop/mobile screenshots and produces a structured handoff document mapping layout, tokens, motion, and edge cases. | Verified visual snapshots and concise `HANDOFF.md` specification |
+| **1. Explore** | Settle on colors, mood, and cross-medium feel | Start from a moodboard or seed from `pds-design-distiller` references plus your twist, tune in the palette studio, and test across Web, poster, motion, and 3D cases. | Approved palette workspace, interactive studio, and converged test cases |
+| **2. Compile** | Turn decisions into a portable asset | Package the exploration into a standalone Theme Skill with a Google Labs `DESIGN.md`, slim router `SKILL.md`, tokens, and a 16:9 spec card. | Standalone Theme Skill directory ready to mount in any project |
+| **3. Prototype** | Verify the theme on real screens | Inspect your app's styling stack and build isolated visual prototypes using static mock data outside `src/`. | Interactive multi-viewport prototypes in `prototypesDir` |
+| **4. Handoff** | Deliver clear specs without code bloat | Capture desktop and mobile screenshots and write a structured handoff spec covering layout, tokens, motion, and edge cases. | Verified visual snapshots and concise `HANDOFF.md` |
 
 > [!TIP]
-> You do not have to run every stage from start to finish. Jump directly to `pds-visual-prototyper` if you already have a Theme Skill, or invoke the four Craft Skills independently on an existing codebase.
+> You don't have to run all four stages from start to finish.
+> Jump straight to `pds-visual-prototyper` if you already have a Theme Skill, or run any of the four craft skills standalone on an existing codebase.
+
+## How Design and Code Stay Separate
+
+- **Framework decoupling:** Design decisions live in a Theme Skill (`DESIGN.md` plus CSS/Oklch tokens) and static-data prototypes rather than inside production components. When `pds-handoff` freezes a view, engineers receive verified screenshots and a 5-section `HANDOFF.md` spec they can implement in any frontend stack without pulling prototype markup into `src/`.
+- **Objective craft checks without overriding taste:** `typography-mechanics`, `oklch-color-ops`, `accessibility-audit`, and `design-md` compute APCA/WCAG contrast targets, color-vision confusion pairs, `clamp()` scales, CJK/Latin `size-adjust` metrics, and YAML schema validity. They return numbers and concrete options instead of silently altering your palette or layout.
+- **Ephemeral `.pro-designer/` scratchpad vs. long-lived directories:**
+  - `.pro-designer/` holds working exploration files (`workspace/`), temporary handoff bundles (`handoff/`), and optional local untracked `config.json`. Skills never edit `.gitignore` on their own; if `.pro-designer/` isn't ignored in a Git repository, skills remind you afterward to add it to `.gitignore` or `.git/info/exclude`.
+  - Long-lived `themesDir`, `casesDir`, and `prototypesDir` (isolated outside `src/`, such as `design/prototypes/`) are configurable through `pds-workspace` in `.pro-designer.json` (team-shared), `.pro-designer/config.json` (local untracked), `~/.config/pro-designer/config.json` (global), or `--config <path>`.
 
 ## What's Included
 
 ### Workflow Skills (`pds-*`)
 
-User-facing workflow skills guide each stage of the design-engineering lifecycle:
-
-| Skill | When to Use | Outcome |
-| :--- | :--- | :--- |
-| **`pds-workspace`** | Inspecting or configuring where Pro Designer stores themes, case suites, and visual prototypes | Resolved `themesDir` / `casesDir` / `prototypesDir` cascade (`.pro-designer.json`, `.pro-designer/config.json`, or `~/.config/pro-designer/config.json`), asset discovery, and `.gitignore` status check |
-| **`pds-design-distiller`** | Learning from an existing graphic poster, screenshot, or website and blending in your own direction | Distilled philosophy thesis, measured palette/layout telemetry, and a derivative theme seed ready for tuning (never pixel-cloning) |
-| **`pds-theme-explorer`** | Starting a visual direction from scratch, tuning moodboards/colors, or stress-testing themes across media | Moodboard exploration, interactive Oklch studio, and converged multi-medium probe cases |
-| **`pds-case-builder`** | Adding custom visual benchmarks tailored to your brand or product medium | Reusable Case Suite Skills stored at your configured `casesDir` covering Web, print poster, motion, or 3D |
-| **`pds-theme-compiler`** | Packaging an approved exploration into a clean, reusable theme artifact | Standalone Theme Skill with Google Labs `DESIGN.md`, tokens, design rules, and a 16:9 visual palette card saved to your configured `themesDir` |
-| **`pds-visual-prototyper`** | Creating a long-lived visual contract outside production `src/` without anchoring app logic | Stack-pragmatic visual prototypes isolated in `prototypesDir` (e.g., `design/prototypes/`) consuming Theme Skill tokens |
-| **`pds-handoff`** | Freezing an approved prototype for production implementation | Multi-viewport screenshots and a structured, verified `HANDOFF.md` spec under `.pro-designer/handoff/` |
-
-### Craft Skills (On-Demand Instruments)
-
-Functional craft skills execute **objective design-engineering calculations and audits** on demand &mdash; without making subjective aesthetic decisions for you:
-
-| Skill | When to Use | Capabilities |
-| :--- | :--- | :--- |
-| **`typography-mechanics`** | Choosing open-source fonts by constraints, aligning CJK/Latin metrics, or checking legibility | Filter fonts by script/features/weights, compute fluid `clamp()` scales and `@font-face` fallbacks, generate interactive specimen comparisons, and verify font loading |
-| **`oklch-color-ops`** | Solving contrast targets mathematically or auditing existing CSS colors | Hue-locked APCA/WCAG lightness solving, tonal ramp & semantic token derivation, uniform-lightness data-viz palettes, and perceptual CSS color clustering |
-| **`accessibility-audit`** | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, color-blindness confusion checks, photosensitive flash checks, and live DOM inspection for targets, focus visibility, and text sizing |
-| **`design-md`** | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` documents, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
-
-### Storage & Workspace Configuration
-
-Pro Designer separates **ephemeral scratchpads** from **long-lived design contracts**:
-
-- **`.pro-designer/` (ephemeral scratchpad):** holds exploration drafts (`workspace/`), temporary Step 5 -> 6 handoff bundles (`handoff/`), and optional untracked repo-local `config.json`. Skills never edit `.gitignore` automatically; if `.pro-designer/` is unignored in a Git repo, skills remind you after finishing to add `.pro-designer/` to `.gitignore` or `.git/info/exclude`.
-- **Long-lived contracts (customizable via `pds-workspace`):** `themesDir`, `casesDir`, and `prototypesDir` (isolated outside `src/`, e.g., `design/prototypes/`) can be configured per repo in `.pro-designer.json` (team-shared), `.pro-designer/config.json` (local untracked), `~/.config/pro-designer/config.json` (zero-trace global), or custom `--config <path>` files.
-
-## Supported Clients & Installation
-
-### Recommended Clients (Priority Support)
-
-Pro Designer follows the open **Agent Plugins v1.0.0** specification cleanly with no vendor-specific wrappers. It works best on clients that natively support the open plugin/skill standard and multi-modal workflows:
-
-| Client | Support Status | Notes |
-| :--- | :--- | :--- |
-| **Antigravity** | **Recommended** | Native plugin manifest, skills, native image generation, and visual browser workflows |
-| **ChatGPT** | **Recommended** | Full support for portable workflow/craft skills and visual feedback loops |
-| **Codex** | **Recommended** | Native skill execution and cross-framework design-engineering workflows |
-| **Claude Code** | **Not Recommended** | Lacks native Agent Plugins v1.0.0 parity; manual setup required (see below) |
-
-**Installing on Recommended Clients:**
-
-1. Add or install the plugin directly from this repository (`https://github.com/hoshiori-dev/pro-designer`) or import a release archive (`pro-designer-0.3.0.zip`) using your host's plugin manager.
-2. Once installed, all 7 `pds-*` workflow skills and 4 craft skills are discovered automatically.
-3. Ask the assistant to start any stage in natural language or call a `pds-*` skill explicitly.
-
-### Standalone Skill Releases (Single-Skill / Gemini Web App)
-
-Starting after `v0.2.0`, every tagged GitHub Release also attaches standalone `<skill-name>.zip` archives (with `SKILL.md` directly at each archive root) for each skill changed since the previous published release, alongside the full `pro-designer-<version>.zip` plugin package. For skills that bundle Node.js helper scripts (`scripts/*.mjs`), releases also include a `<skill-name>-gemini.zip` variant that simply removes `scripts/` (with all other files unchanged) so it can be uploaded directly to the Gemini Web App (**Customize -> Skills -> Upload**). Because `scripts/` is omitted, any local CLI commands referenced in `SKILL.md` will not execute in Gemini Web App; use the standard ZIP in a local Agent Plugins client when you need script execution.
-
-| Skill | Standard ZIP (with scripts) | Gemini Web App ZIP (no scripts) | Native to Gemini Web App |
+| Skill | Invocation | When to Use | Outcome |
 | :--- | :--- | :--- | :--- |
-| **`pds-workspace`** | <!-- skill-download:pds-workspace --> [pds-workspace.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-workspace.zip) | <!-- skill-download-gemini:pds-workspace --> [pds-workspace-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-workspace-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`pds-design-distiller`** | <!-- skill-download:pds-design-distiller --> [pds-design-distiller.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-design-distiller.zip) | <!-- skill-download-gemini:pds-design-distiller --> [pds-design-distiller-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-design-distiller-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`pds-theme-explorer`** | <!-- skill-download:pds-theme-explorer --> [pds-theme-explorer.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-explorer.zip) | <!-- skill-download-gemini:pds-theme-explorer --> [pds-theme-explorer-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-explorer-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`pds-case-builder`** | <!-- skill-download:pds-case-builder --> [pds-case-builder.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-case-builder.zip) | <!-- skill-download-gemini:pds-case-builder --> [pds-case-builder.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-case-builder.zip) | **Yes** (script-free natively) |
-| **`pds-theme-compiler`** | <!-- skill-download:pds-theme-compiler --> [pds-theme-compiler.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-compiler.zip) | <!-- skill-download-gemini:pds-theme-compiler --> [pds-theme-compiler-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-theme-compiler-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`pds-visual-prototyper`** | <!-- skill-download:pds-visual-prototyper --> [pds-visual-prototyper.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-visual-prototyper.zip) | <!-- skill-download-gemini:pds-visual-prototyper --> [pds-visual-prototyper.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-visual-prototyper.zip) | **Yes** (script-free natively) |
-| **`pds-handoff`** | <!-- skill-download:pds-handoff --> [pds-handoff.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-handoff.zip) | <!-- skill-download-gemini:pds-handoff --> [pds-handoff-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/pds-handoff-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`typography-mechanics`** | <!-- skill-download:typography-mechanics --> [typography-mechanics.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/typography-mechanics.zip) | <!-- skill-download-gemini:typography-mechanics --> [typography-mechanics-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/typography-mechanics-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`oklch-color-ops`** | <!-- skill-download:oklch-color-ops --> [oklch-color-ops.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/oklch-color-ops.zip) | <!-- skill-download-gemini:oklch-color-ops --> [oklch-color-ops-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/oklch-color-ops-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`accessibility-audit`** | <!-- skill-download:accessibility-audit --> [accessibility-audit.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/accessibility-audit.zip) | <!-- skill-download-gemini:accessibility-audit --> [accessibility-audit-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/accessibility-audit-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
-| **`design-md`** | <!-- skill-download:design-md --> [design-md.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/design-md.zip) | <!-- skill-download-gemini:design-md --> [design-md-gemini.zip (v0.3.0)](https://github.com/hoshiori-dev/pro-designer/releases/download/v0.3.0/design-md-gemini.zip) | No (natively includes `scripts/*.mjs`; `-gemini.zip` removes scripts) |
+| [`pds-workspace`](skills/pds-workspace/SKILL.md) | Explicit or automatic config lookup | Inspecting or configuring where Pro Designer stores themes, case suites, and visual prototypes | Resolved `themesDir` / `casesDir` / `prototypesDir` cascade, asset discovery, and read-only `.gitignore` check |
+| [`pds-design-distiller`](skills/pds-design-distiller/SKILL.md) | Explicit entry or reference-based prompt | Learning from an existing graphic poster, screenshot, or website and blending in your own twist | Measured palette/type/layout telemetry, inferred thesis, and a derivative theme seed (never pixel-cloning) |
+| [`pds-theme-explorer`](skills/pds-theme-explorer/SKILL.md) | Explicit entry or new-theme prompt | Starting a visual direction from scratch, tuning moodboards/colors, or probing themes across media | Moodboard exploration, interactive Oklch studio, and converged multi-medium probe cases |
+| [`pds-case-builder`](skills/pds-case-builder/SKILL.md) | Explicit entry or suite prompt | Adding custom visual benchmarks tailored to your product or medium | Reusable Case Suite Skills stored at `casesDir` for Web, print poster, motion, or 3D |
+| [`pds-theme-compiler`](skills/pds-theme-compiler/SKILL.md) | Explicit entry after exploration converges | Packaging an approved exploration into a clean, reusable theme asset | Standalone Theme Skill with Google Labs `DESIGN.md`, tokens, rules, and a 16:9 palette card in `themesDir` |
+| [`pds-visual-prototyper`](skills/pds-visual-prototyper/SKILL.md) | Explicit entry with a Theme Skill | Building a long-lived visual contract outside production `src/` without anchoring app logic | Stack-matched visual prototypes isolated in `prototypesDir` consuming Theme Skill tokens |
+| [`pds-handoff`](skills/pds-handoff/SKILL.md) | Explicit entry after prototype approval | Freezing an approved prototype for production engineering | Multi-viewport screenshots and a verified `HANDOFF.md` spec under `.pro-designer/handoff/` |
 
-### Claude Code (Not Currently Recommended)
+### Craft Skills
 
-> [!WARNING]
-> **Claude Code is not currently recommended for Pro Designer.**
-> Pro Designer targets the portable Agent Plugins v1.0.0 floor without maintaining client-specific adapters. Because Claude Code currently uses its own plugin conventions and lacks seamless Agent Plugins v1.0.0 compatibility (plus visual studio/browser feedback workflows shine on Antigravity, ChatGPT, and Codex), first-class Claude Code support is deferred until Claude Code aligns with the open specification.
+| Skill | Invocation | When to Use | Capabilities |
+| :--- | :--- | :--- | :--- |
+| [`typography-mechanics`](skills/typography-mechanics/SKILL.md) | Standalone or during Explore / Prototype | Choosing open-source fonts by constraints, aligning CJK/Latin metrics, or checking legibility | Filters OFL fonts by script/features/weights, computes fluid `clamp()` scales and `@font-face` fallbacks, builds `type-specimen.html`, and guards font loading |
+| [`oklch-color-ops`](skills/oklch-color-ops/SKILL.md) | Standalone or during Explore / Prototype | Solving contrast targets mathematically or auditing existing CSS colors | Hue-locked APCA/WCAG lightness solving, tonal ramp & semantic token derivation, equal-lightness data-viz palettes, and perceptual CSS color clustering |
+| [`accessibility-audit`](skills/accessibility-audit/SKILL.md) | Standalone or during Explore / Prototype / Handoff | Auditing perceptual contrast, color-vision safety, motion hazards, or live UI targets | APCA/WCAG matrices, 4-mode CVD confusion checks, photosensitive flash checks, and live Playwright DOM target/focus inspection |
+| [`design-md`](skills/design-md/SKILL.md) | Standalone or during Compile | Creating, validating, comparing, or exporting a Google Labs `DESIGN.md` specification | Scaffolds compliant `DESIGN.md` files, lints YAML/section/token/`@`-ref integrity offline, diffs revisions, and exports W3C DTCG, Tailwind CSS, or CSS variables |
 
-<details>
-<summary>Manual Installation for Claude Code (Advanced / Unofficial)</summary>
+## Development & Contributing
 
-If you still want to try Pro Designer in Claude Code before native Agent Plugins v1.0.0 support arrives, you can install the skills manually:
+Contributor rules, harness constraints, and the OpenSpec workflow live in [AGENTS.md](https://github.com/hoshiori-dev/pro-designer/blob/main/AGENTS.md).
+Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
-1. **Clone the repository locally:**
-   ```bash
-   git clone https://github.com/hoshiori-dev/pro-designer.git
-   ```
+Run the full repository validation suite locally with:
 
-2. **Copy the skills into Claude Code's skill directory** (global `~/.claude/skills/` or project-local `.claude/skills/`):
-   ```bash
-   mkdir -p ~/.claude/skills
-   cp -R pro-designer/skills/* ~/.claude/skills/
-   ```
-   > **Note:** Copy each skill directory intact so skill-root relative `scripts/` and `assets/` helpers stay adjacent to their `SKILL.md` (no `${PLUGIN_ROOT}` expansion required). If you want AI image generation inside Claude Code, mount any image generation MCP server of your choice or supply `.pro-designer/workspace/moodboard.png` directly.
-
-</details>
-
-## Quick Start Prompts
-
-| Goal | Example Prompt |
-| :--- | :--- |
-| **Configure storage directories** | *"Use `pds-workspace` to set `themesDir` to `design/themes`, `casesDir` to `design/cases`, and `prototypesDir` to `design/prototypes` in `.pro-designer.json`."* |
-| **Distill an existing reference into a new theme** | *"Study this Swiss exhibition poster (or `https://example.com`) using `pds-design-distiller`, keep its whitespace and ink-weight discipline, shift the accent toward teal on dark charcoal, and open the theme studio."* |
-| **Explore a new aesthetic from scratch** | *"Use `pds-theme-explorer` to create an editorial warm-paper and vermilion theme, generate a moodboard, and open the palette studio."* |
-| **Build custom test cases** | *"Use `pds-case-builder` to create a custom Case Suite targeting dark fintech dashboards and crisp editorial posters."* |
-| **Package a Theme Skill** | *"The studio palette looks great &mdash; run `pds-theme-compiler` to compile it into a reusable Theme Skill with a compliant `DESIGN.md`."* |
-| **Lint or export a `DESIGN.md`** | *"Use `design-md` to validate our `DESIGN.md` tokens/sections and export a Tailwind `@theme` CSS file."* |
-| **Prototype a screen** | *"Use `pds-visual-prototyper` with my mounted theme to build an isolated visual prototype of our pricing & settings views."* |
-| **Generate an engineering handoff** | *"The desktop and mobile prototypes are approved. Run `pds-handoff` to capture snapshots and write `HANDOFF.md`."* |
-| **Audit existing colors or UI** | *"Check contrast, Protanopia/Deuteranopia safety, and 24px touch targets on `http://localhost:3000` using `accessibility-audit`."* |
-| **Configure type & CJK fallback** | *"Use `typography-mechanics` to shortlist geometric sans-serif + CJK pairings and build a `type-specimen.html` comparison."* |
-
-## Optional Environment Setup
-
-| Dependency | Requirement | Used For |
-| :--- | :--- | :--- |
-| **Node.js `>= 20`** *(or Bun `>= 1.1`)* | Required | Running bundled design-engineering tools |
-| **Playwright + Chromium** | Optional | Sampling live websites and decoding non-PNG images in `pds-design-distiller`, exporting 16:9 `palette-spec.png` cards, multi-viewport screenshots, and live DOM accessibility audits |
+```bash
+just check
+```
 
 ## License
 
